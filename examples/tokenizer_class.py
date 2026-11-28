@@ -31,7 +31,7 @@ def main(data_dir="datasets", dataset="scifact"):
         stemmer=stemmer,
         lower=True, # lowercase the tokens
         stopwords="english",  # or pass a list of stopwords
-        splitter=r"\w+",  # by default r"(?u)\b\w\w+\b", can also be a function
+        splitter=r"\w+",  # by default bm25s.tokenization.DEFAULT_TOKEN_PATTERN, can also be a function
     )
 
     # Tokenize the corpus
