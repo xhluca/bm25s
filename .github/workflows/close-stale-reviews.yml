@@ -1,0 +1,41 @@
+name: Close stale reviews
+
+# Daily: close open PRs whose requested changes were ignored by the author for a month, with an
+# explanation from the bot and an invitation to open a new PR. Rules: .github/scripts/close_stale_reviews.py.
+# Manual runs default to a dry run that only reports what would be closed.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only report what would be closed"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: close-stale-reviews
+  cancel-in-progress: false
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Trusted default-branch code only; no PR code is ever checked out or run.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Validate the closer
+        run: python3 -m unittest discover .github/tests
+      - name: Close PRs with ignored change requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+        run: python3 .github/scripts/close_stale_reviews.py
