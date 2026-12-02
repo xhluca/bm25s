@@ -9,16 +9,22 @@ A PR is closed when all of these hold:
 
 Only the author's activity resets the clock, so reviewer bots re-reviewing the same code and
 other people commenting do not keep a PR alive. The bot (GITHUB_TOKEN) explains why it closes the
-PR and invites the author to open a new one. Set DRY_RUN=1 to report without changing anything.
+PR and invites the author to open a new one. Closed PRs get the `stale-changes-requested` label
+and the comment records the author and head commit, so the work can be salvaged later with
+attribution (see list_salvage_prs.py). Set DRY_RUN=1 to report without changing anything.
 """
 import calendar
 from datetime import date, datetime, timezone
 import json
 import os
+import urllib.error
 import urllib.request
 
 MARKER = "<!-- bm25s-stale-changes-requested -->"
 KEEP_OPEN_LABEL = "keep-open"
+STALE_LABEL = "stale-changes-requested"
+STALE_LABEL_COLOR = "d4c5f9"
+STALE_LABEL_DESCRIPTION = "Closed automatically: requested changes ignored for a month. Salvage later, keep attribution."
 MAINTAINER_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 DECISIVE = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 
@@ -89,6 +95,16 @@ def author_activity_since(repository, pr, since, request=api):
     return None
 
 
+def ensure_label(repository, request=api):
+    try:
+        request(f"/repos/{repository}/labels/{STALE_LABEL}")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+        request(f"/repos/{repository}/labels", {"name": STALE_LABEL, "color": STALE_LABEL_COLOR,
+                                                "description": STALE_LABEL_DESCRIPTION}, "POST")
+
+
 def message(pr, requesters, requested_at):
     who = ", ".join(f"@{name}" for name in sorted(requesters))
     return (
@@ -99,6 +115,9 @@ def message(pr, requesters, requested_at):
         f"This is not a judgement on the contribution. If you are still interested, please open a "
         f"new pull request that addresses the review comments above (you are welcome to start from "
         f"this branch). A maintainer can also reopen this one if you want to continue here.\n\n"
+        f"For maintainers: the work stays recoverable. Author @{pr['user']['login']}, head commit "
+        f"`{pr['head']['sha']}` (also at `refs/pull/{pr['number']}/head`). Closed PRs are labelled "
+        f"`{STALE_LABEL}` so they can be salvaged into a new PR with attribution.\n\n"
         f"_Automated message from the `close-stale-reviews` workflow._"
     )
 
@@ -122,6 +141,8 @@ def process_pr(repository, pr, today, dry_run=False, request=api):
         return f"author responded after the request ({activity})"
     if dry_run:
         return f"WOULD CLOSE (changes requested {requested_at:%Y-%m-%d}, no author activity since)"
+    ensure_label(repository, request)
+    request(f"/repos/{repository}/issues/{number}/labels", {"labels": [STALE_LABEL]}, "POST")
     already = any(MARKER in (c.get("body") or "")
                   for c in paginate(f"/repos/{repository}/issues/{number}/comments", request))
     if not already:
