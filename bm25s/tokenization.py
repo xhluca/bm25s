@@ -37,6 +37,34 @@ from .stopwords import (
 )
 
 
+# Unicode ranges for the combining marks (vowel signs, viramas, diacritics) of scripts that separate
+# words with spaces. Python's `\w` does not match combining marks, so `\b\w\w+\b` cuts words such as
+# Tamil "தமிழ்" or voweled Arabic "كَتَبَ" into fragments, and drops the fragments shorter than two
+# characters. Thai, Lao, Khmer and Myanmar are left out on purpose: they do not put spaces between
+# words, so joining their marks would turn whole phrases into one token.
+_COMBINING_MARK_CHAR_CLASS = (
+    r"\u0300-\u036f"  # Combining Diacritical Marks (decomposed Latin, Greek, Cyrillic)
+    r"\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7"  # Hebrew points and cantillation marks
+    r"\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e4\u06e7\u06e8\u06ea-\u06ed"  # Arabic harakat
+    r"\u0900-\u0963"  # Devanagari (Hindi, Marathi, Nepali), stops before the danda
+    r"\u0981-\u09e3"  # Bengali
+    r"\u0a01-\u0a75"  # Gurmukhi (Punjabi)
+    r"\u0a81-\u0ae3"  # Gujarati
+    r"\u0b01-\u0b63"  # Oriya
+    r"\u0b82-\u0bd7"  # Tamil
+    r"\u0c00-\u0c63"  # Telugu
+    r"\u0c81-\u0c83\u0c85-\u0ce3"  # Kannada, excludes the siddham sign
+    r"\u0d00-\u0d4e\u0d57\u0d62\u0d63"  # Malayalam
+    r"\u0d81-\u0df3"  # Sinhala
+    r"\u200c\u200d"  # Zero-width non-joiner and joiner, used inside Sinhala and Indic words (ශ්‍රී)
+)
+
+# A token starts with a word character and is followed by at least one more word character or
+# combining mark. For text without combining marks or zero-width joiners this gives exactly the same
+# tokens as the old default r"(?u)\b\w\w+\b": runs of two or more word characters.
+DEFAULT_TOKEN_PATTERN = rf"(?u)\w[\w{_COMBINING_MARK_CHAR_CLASS}]+"
+
+
 class Tokenized(NamedTuple):
     """
     NamedTuple with two fields: ids and vocab. The ids field is a list of list of token IDs
@@ -134,6 +162,8 @@ class Tokenizer:
         and use the `re.compile` function to compile the pattern and use the `findall` method
         to split the text. If a callable is provided, the tokenizer will use the callable to
         split the text. The callable should take a string as input and return a list of strings.
+        By default, ``DEFAULT_TOKEN_PATTERN`` (see `tokenize`), which keeps combining marks such
+        as the vowel signs of Hindi, Tamil or Sinhala inside the word.
 
     stopwords : Union[str, List[str]], optional
         The list of stopwords to remove from the text. If "english" or "en" is provided,
@@ -150,7 +180,7 @@ class Tokenizer:
     def __init__(
         self,
         lower: bool = True,
-        splitter: Union[str, Callable] = r"(?u)\b\w\w+\b",
+        splitter: Union[str, Callable] = DEFAULT_TOKEN_PATTERN,
         stopwords: Union[str, List[str]] = "english",
         stemmer: Callable = None,  # type: ignore
     ):
@@ -569,7 +599,7 @@ def _infer_stopwords(stopwords: Union[str, List[str]]) -> Union[List[str], tuple
 def tokenize(
     texts: Union[str, List[str]],
     lower: bool = True,
-    token_pattern: str = r"(?u)\b\w\w+\b",
+    token_pattern: str = DEFAULT_TOKEN_PATTERN,
     stopwords: Union[str, List[str]] = "english",
     stemmer: Callable = None,  # type: ignore
     return_ids: bool = True,
@@ -602,7 +632,10 @@ def tokenize(
         Whether to convert the text to lowercase before tokenization
 
     token_pattern : str, optional
-        The regex pattern to use for tokenization, by default, r"(?u)\\b\\w\\w+\\b"
+        The regex pattern to use for tokenization. By default, ``DEFAULT_TOKEN_PATTERN``, which
+        matches runs of two or more word characters, like r"(?u)\\b\\w\\w+\\b", but also keeps
+        combining marks (such as the vowel signs of Hindi, Tamil or Sinhala, or Arabic harakat)
+        inside the word instead of splitting on them.
 
     stopwords : Union[str, List[str]], optional
         The list of stopwords to remove from the text. If "english" or "en" is provided,
