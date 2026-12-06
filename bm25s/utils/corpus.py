@@ -80,6 +80,12 @@ def get_line(
     file_obj=None,
     mmap_obj=None,
 ) -> str:
+    """Return the ``index``-th line of a jsonl file via the newline index.
+
+    When ``mmap_obj`` is shared across threads (the common ``JsonlCorpus`` path),
+    the line is read with an absolute byte slice so the shared mmap cursor is
+    never moved. Creating a private mmap still uses ``seek`` + ``readline``.
+    """
     path = str(path)
     if file_obj is None:
         file_obj = open(path, "r", encoding=encoding)
@@ -93,8 +99,20 @@ def get_line(
     else:
         CLOSE_MMAP = False
 
-    mmap_obj.seek(mmindex[index])
-    result = mmap_obj.readline().decode(encoding)
+    start = mmindex[index]
+    # Shared mmap objects must not be seeked: concurrent readers race on the
+    # single cursor between seek and readline. Slice from the indexed offset
+    # to the next newline instead.
+    if CLOSE_MMAP:
+        mmap_obj.seek(start)
+        result = mmap_obj.readline().decode(encoding)
+    else:
+        end = mmap_obj.find(b"\n", start)
+        if end == -1:
+            end = len(mmap_obj)
+        else:
+            end += 1  # include the newline so decode matches readline()
+        result = mmap_obj[start:end].decode(encoding)
 
     if CLOSE_MMAP:
         mmap_obj.close()
