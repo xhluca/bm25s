@@ -443,5 +443,32 @@ class TestBM25LoadingSaving(unittest.TestCase):
         self.assertEqual(len(loaded.corpus), len(self.corpus))
 
 
+    def test_index_one_shot_iterable_matches_list(self):
+        """One-shot token iterables must index the same documents as a list.
+
+        Regression for the vocabulary pass consuming a generator before the
+        token-ID pass, which previously produced an empty index.
+        """
+        docs = [["quartz"], ["feldspar"]]
+
+        list_model = BM25()
+        list_model.index(docs, show_progress=False)
+
+        iter_model = BM25()
+        iter_model.index(iter(docs), show_progress=False)
+
+        self.assertEqual(iter_model.scores["num_docs"], list_model.scores["num_docs"])
+        self.assertEqual(iter_model.scores["num_docs"], 2)
+        self.assertEqual(sorted(iter_model.vocab_dict), sorted(list_model.vocab_dict))
+
+        list_results = list_model.retrieve(
+            [["quartz"]], k=1, show_progress=False, backend_selection="numpy"
+        )
+        iter_results = iter_model.retrieve(
+            [["quartz"]], k=1, show_progress=False, backend_selection="numpy"
+        )
+        np.testing.assert_array_equal(iter_results.documents, list_results.documents)
+
+
 if __name__ == "__main__":
     unittest.main()

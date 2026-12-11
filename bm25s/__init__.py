@@ -444,6 +444,11 @@ class BM25:
         Low-level function to build the BM25 index from tokens, used by the `index` method.
         You can override this function if you want to build the index in a different way.
         """
+        # Materialize one-shot iterables so the vocabulary and token-ID passes both see every document.
+        # Lists and tuples already support multiple traversals; generators and other iterators do not.
+        if not isinstance(corpus_tokens, (list, tuple)):
+            corpus_tokens = list(corpus_tokens)
+
         unique_tokens = get_unique_tokens(
             corpus_tokens,
             show_progress=show_progress,
