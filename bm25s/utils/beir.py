@@ -263,7 +263,7 @@ def load_jsonl(
                 line["title"] = line.get("title")
             if remove is not None:
                 for key in remove:
-                    del line[key]
+                    line.pop(key, None)
             corpus.append(line)
             # update the progress bar wrt the number of bytes read
 

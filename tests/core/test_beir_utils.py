@@ -1,8 +1,50 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
-from bm25s.utils.beir import load_qrels
+from bm25s.utils.beir import load_corpus, load_qrels, load_queries
+
+
+class TestBeirJsonlLoaders(unittest.TestCase):
+    def setUp(self):
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        self.dataset = Path(tmpdir.name) / "toy"
+        self.dataset.mkdir()
+
+    def test_load_corpus_with_optional_metadata(self):
+        (self.dataset / "corpus.jsonl").write_text(
+            '{"_id":"d1","title":"A","text":"rain"}\n'
+            '{"_id":"d2","text":"sun","metadata":{"source":"test"}}\n',
+            encoding="utf-8",
+        )
+
+        corpus = load_corpus("toy", save_dir=self.dataset.parent, show_progress=False)
+
+        self.assertEqual(
+            corpus,
+            {
+                "d1": {"title": "A", "text": "rain"},
+                "d2": {"title": None, "text": "sun"},
+            },
+        )
+
+    def test_load_queries_with_optional_metadata(self):
+        (self.dataset / "queries.jsonl").write_text(
+            '{"_id":"q1","text":"weather","metadata":{"source":"test"}}\n'
+            '{"_id":"q2","text":"forecast"}\n',
+            encoding="utf-8",
+        )
+
+        queries = load_queries(
+            "toy", save_dir=self.dataset.parent, show_progress=False, return_dict=False
+        )
+
+        self.assertEqual(
+            queries,
+            [{"_id": "q1", "text": "weather"}, {"_id": "q2", "text": "forecast"}],
+        )
 
 
 class TestLoadQrels(unittest.TestCase):
