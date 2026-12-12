@@ -525,10 +525,15 @@ class BM25:
             if inferred_corpus_obj == "tuple":
                 logger.debug(msg="Building index from IDs")
                 corpus_token_ids, vocab_dict = corpus
+                # Copy so later mutations of a shared tokenizer vocabulary
+                # do not change the finished index.
+                vocab_dict = dict(vocab_dict)
             elif inferred_corpus_obj == "object":
                 logger.debug(msg="Building index from IDs objects")
                 corpus_token_ids = corpus.ids
-                vocab_dict = corpus.vocab
+                # Copy so later mutations of a shared tokenizer vocabulary
+                # do not change the finished index.
+                vocab_dict = dict(corpus.vocab)
             elif inferred_corpus_obj == "token_ids":
                 # we need to create a vocab_dict from the unique token IDs
                 logger.debug(msg="Building index from token IDs")
