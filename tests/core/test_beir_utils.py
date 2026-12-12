@@ -1,8 +1,28 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
-from bm25s.utils.beir import load_qrels
+from bm25s.utils.beir import evaluate, load_qrels
+
+
+class TestEvaluate(unittest.TestCase):
+    def test_ignore_identical_ids_preserves_results_for_reuse(self):
+        qrels = {"q1": {"q1": 1}}
+        results = {"q1": {"q1": 2.0, "d1": 1.0}}
+        pytrec_eval = Mock()
+        score = pytrec_eval.RelevanceEvaluator.return_value.evaluate
+        score.return_value = {
+            "q1": {"ndcg_cut_1": 0, "map_cut_1": 0, "recall_1": 0, "P_1": 0}
+        }
+
+        with patch.dict("sys.modules", {"pytrec_eval": pytrec_eval}):
+            evaluate(qrels, results, [1])
+            score.assert_called_once_with({"q1": {"d1": 1.0}})
+            self.assertEqual(results, {"q1": {"q1": 2.0, "d1": 1.0}})
+
+            evaluate(qrels, results, [1], ignore_identical_ids=False)
+            score.assert_called_with({"q1": {"q1": 2.0, "d1": 1.0}})
 
 
 class TestLoadQrels(unittest.TestCase):
