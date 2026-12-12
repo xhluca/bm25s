@@ -358,12 +358,12 @@ def evaluate(
         logger.info(
             "For evaluation, we ignore identical query and document ids (default), please explicitly set ``ignore_identical_ids=False`` to ignore this."
         )
-        popped = []
-        for qid, rels in results.items():
-            for pid in list(rels):
-                if qid == pid:
-                    results[qid].pop(pid)
-                    popped.append(pid)
+        # Keep the caller's rankings intact for subsequent evaluations.
+        results = results.copy()
+        for qid, docs in results.items():
+            if qid in docs:
+                results[qid] = docs.copy()
+                del results[qid][qid]
 
     ndcg = {}
     _map = {}
