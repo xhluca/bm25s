@@ -29,13 +29,20 @@ def _numba_unsorted_top_k_legacy(array: np.ndarray, k: int):
 
 
 @njit(nogil=True)
+def _ranks_lower(value_a, index_a, value_b, index_b):
+    # The heap root is the entry that would be evicted first: the lowest score, and among
+    # tied scores the highest index, so that ties are broken by ascending index
+    return value_a < value_b or (value_a == value_b and index_a > index_b)
+
+
+@njit(nogil=True)
 def sift_down(values, indices, startpos, pos):
     new_value = values[pos]
     new_index = indices[pos]
     while pos > startpos:
         parentpos = (pos - 1) >> 1
         parent_value = values[parentpos]
-        if new_value < parent_value:
+        if _ranks_lower(new_value, new_index, parent_value, indices[parentpos]):
             values[pos] = parent_value
             indices[pos] = indices[parentpos]
             pos = parentpos
@@ -53,7 +60,9 @@ def sift_up(values, indices, pos, length):
     childpos = 2 * pos + 1
     while childpos < length:
         rightpos = childpos + 1
-        if rightpos < length and values[rightpos] < values[childpos]:
+        if rightpos < length and _ranks_lower(
+            values[rightpos], indices[rightpos], values[childpos], indices[childpos]
+        ):
             childpos = rightpos
         values[pos] = values[childpos]
         indices[pos] = indices[childpos]
@@ -116,8 +125,10 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
         # indices = top_k_indices
 
         # This is the new code that uses numpy to sort the values and indices instead of
-        # using the heap to sort them.
-        sorted_indices = np.flip(np.argsort(values))
+        # using the heap to sort them: by ascending index, then by descending score with a
+        # stable sort, so that ties stay in ascending index order.
+        by_index = np.argsort(indices)
+        sorted_indices = by_index[np.argsort(-values[by_index], kind="mergesort")]
         indices = indices[sorted_indices]
         values = values[sorted_indices]
 
@@ -138,7 +149,8 @@ def topk(query_scores, k, backend="numba", sorted=True):
             raise ValueError(f"k must be a non-negative integer, but got {k}.")
         uns_scores, uns_indices = _numba_sorted_top_k(query_scores, k)
         if sorted:
-            sorted_inds = np.flip(np.argsort(uns_scores))
+            # Descending score, then ascending index (np.lexsort sorts by the last key first)
+            sorted_inds = np.lexsort((uns_indices, -uns_scores))
             query_inds = uns_indices[sorted_inds]
             query_scores = uns_scores[sorted_inds]
         else:
