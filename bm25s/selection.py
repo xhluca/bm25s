@@ -17,13 +17,22 @@ def _topk_numpy(query_scores, k, sorted):
     partitioned_ind = np.argpartition(query_scores, -k)
     # Since lit's a single query, we can take the last k elements
     partitioned_ind = partitioned_ind.take(indices=range(-k, 0))
+    # argpartition picks arbitrary indices among the scores tied with the k-th highest one.
+    # Keep every index above that score, then fill the remaining slots with the lowest tied
+    # indices, so that ties are broken by ascending index, like jax.lax.top_k. A NaN score
+    # cannot be compared, so the selection is left unchanged when one is in the top k.
+    kth_score = query_scores[partitioned_ind].min() if k > 0 else np.nan
+    if not np.isnan(kth_score):
+        above = np.flatnonzero(query_scores > kth_score)
+        tied = np.flatnonzero(query_scores == kth_score)[: k - len(above)]
+        partitioned_ind = np.concatenate([above, tied])
     # We use the newly selected indices to find the score of the top-k values
     partitioned_scores = np.take(query_scores, partitioned_ind)
 
     if sorted:
-        # Since our top-k indices are not correctly ordered, we can sort them with argsort
-        # only if sorted=True (otherwise we keep it in an arbitrary order)
-        sorted_trunc_ind = np.flip(np.argsort(partitioned_scores))
+        # Since our top-k indices are not correctly ordered, we can sort them by descending score,
+        # then ascending index (np.lexsort sorts by the last key first)
+        sorted_trunc_ind = np.lexsort((partitioned_ind, -partitioned_scores))
 
         # We again use np.take_along_axis as we have an array of indices that we use to
         # decide which values to select
