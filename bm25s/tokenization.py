@@ -252,7 +252,7 @@ class Tokenizer:
 
         save_dir.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding='utf-8') as f:
-            f.write(json_functions.dumps(self.stopwords))
+            f.write(json_functions.dumps(self.stopwords, ensure_ascii=False))
     
     def load_stopwords(self, save_dir: str, stopwords_name: str = "stopwords.tokenizer.json"):
         """
