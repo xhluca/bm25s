@@ -39,5 +39,20 @@ class TestTopKSingleQuery(unittest.TestCase):
         result_scores, result_indices = topk(self.scores, self.k, backend="numba", sorted=False)
         self.check_results(result_scores, result_indices, sorted=False)
 
+    def test_ties_and_boundary_sizes(self):
+        scores = np.array([0.0, 0.0, 1.0, 1.0, 0.0])
+        for k in range(len(scores) + 1):
+            with self.subTest(k=k):
+                values, indices = topk(scores, k)
+                expected = np.lexsort((np.arange(len(scores)), -scores))[:k]
+                np.testing.assert_array_equal(indices, expected)
+                np.testing.assert_array_equal(values, scores[expected])
+
+    def test_nan_scores(self):
+        scores = np.array([1.0, np.nan, 3.0, np.nan, 2.0])
+        values, indices = topk(scores, 4)
+        np.testing.assert_array_equal(indices, [2, 4, 0, 1])
+        np.testing.assert_array_equal(values, scores[indices])
+
 if __name__ == '__main__':
     unittest.main()

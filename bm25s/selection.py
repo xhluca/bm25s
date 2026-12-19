@@ -18,6 +18,12 @@ def _topk_numpy(query_scores, k, sorted):
     across backends (important for reproducibility).
     """
     n = query_scores.shape[0]
+    if k == 0:
+        return query_scores[:0], np.empty(0, dtype=np.intp)
+    if np.isnan(query_scores).any():
+        indices = np.arange(n)
+        order = np.lexsort((indices, -query_scores))[:k]
+        return query_scores[order], order
     if k >= n:
         # full ranking
         indices = np.arange(n)

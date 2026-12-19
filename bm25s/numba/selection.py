@@ -29,13 +29,22 @@ def _numba_unsorted_top_k_legacy(array: np.ndarray, k: int):
 
 
 @njit(nogil=True)
+def _worse(value, index, other_value, other_index):
+    if np.isnan(value):
+        return not np.isnan(other_value) or index > other_index
+    if np.isnan(other_value):
+        return False
+    return value < other_value or (value == other_value and index > other_index)
+
+
+@njit(nogil=True)
 def sift_down(values, indices, startpos, pos):
     new_value = values[pos]
     new_index = indices[pos]
     while pos > startpos:
         parentpos = (pos - 1) >> 1
         parent_value = values[parentpos]
-        if new_value < parent_value:
+        if _worse(new_value, new_index, parent_value, indices[parentpos]):
             values[pos] = parent_value
             indices[pos] = indices[parentpos]
             pos = parentpos
@@ -53,7 +62,9 @@ def sift_up(values, indices, pos, length):
     childpos = 2 * pos + 1
     while childpos < length:
         rightpos = childpos + 1
-        if rightpos < length and values[rightpos] < values[childpos]:
+        if rightpos < length and _worse(
+            values[rightpos], indices[rightpos], values[childpos], indices[childpos]
+        ):
             childpos = rightpos
         values[pos] = values[childpos]
         indices[pos] = indices[childpos]
@@ -88,6 +99,13 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
     n = len(array)
     if k > n:
         k = n
+    if k == 0:
+        return np.empty(0, dtype=array.dtype), np.empty(0, dtype=np.int32)
+
+    # Sorting the whole array avoids quadratic work when all results are requested.
+    if k == n and sorted:
+        order = np.argsort(-array, kind="mergesort")
+        return array[order], order.astype(np.int32)
 
     values = np.zeros(k, dtype=array.dtype)  # aka scores
     indices = np.zeros(k, dtype=np.int32)
@@ -98,35 +116,15 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
             heap_push(values, indices, value, i, length)
             length += 1
         else:
-            if value > values[0] or (value == values[0] and i < indices[0]):
+            if _worse(values[0], indices[0], value, i):
                 values[0] = value
                 indices[0] = i
                 sift_up(values, indices, 0, length)
 
     if sorted:
-        # # This is the original code for sorting, we can skip it and return the values and indices
-        # # to let numpy handle the sorting
-        # top_k_values = np.zeros(k, dtype=array.dtype)
-        # top_k_indices = np.zeros(k, dtype=np.int32)
-
-        # for i in range(k - 1, -1, -1):
-        #     top_k_values[i], top_k_indices[i] = heap_pop(values, indices, length)
-        #     length -= 1
-        # values = top_k_values
-        # indices = top_k_indices
-
-        # This is the new code that uses numpy to sort the values and indices instead of
-        # using the heap to sort them.
-        # Sort by score descending, then index ascending for stable ties.
-        # numba does not support np.lexsort, so use a manual stable sort.
-        order = np.arange(len(values))
-        # bubble or insertion sort is fine for small k
-        for i in range(1, len(values)):
-            j = i
-            while j > 0 and (values[order[j]] > values[order[j-1]] or
-                             (values[order[j]] == values[order[j-1]] and indices[order[j]] < indices[order[j-1]])):
-                order[j], order[j-1] = order[j-1], order[j]
-                j -= 1
+        # Stable score sorting after ordering indices resolves equal scores by index.
+        by_index = np.argsort(indices)
+        order = by_index[np.argsort(-values[by_index], kind="mergesort")]
         indices = indices[order]
         values = values[order]
 
@@ -145,7 +143,7 @@ def topk(query_scores, k, backend="numba", sorted=True):
     elif backend == "numba":
         if k < 0:
             raise ValueError(f"k must be a non-negative integer, but got {k}.")
-        uns_scores, uns_indices = _numba_sorted_top_k(query_scores, k)
+        uns_scores, uns_indices = _numba_sorted_top_k(query_scores, k, sorted)
         if sorted:
             # already sorted inside _numba_sorted_top_k
             query_inds = uns_indices
