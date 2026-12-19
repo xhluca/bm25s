@@ -98,7 +98,7 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
             heap_push(values, indices, value, i, length)
             length += 1
         else:
-            if value > values[0]:
+            if value > values[0] or (value == values[0] and i < indices[0]):
                 values[0] = value
                 indices[0] = i
                 sift_up(values, indices, 0, length)
@@ -117,9 +117,18 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
 
         # This is the new code that uses numpy to sort the values and indices instead of
         # using the heap to sort them.
-        sorted_indices = np.flip(np.argsort(values))
-        indices = indices[sorted_indices]
-        values = values[sorted_indices]
+        # Sort by score descending, then index ascending for stable ties.
+        # numba does not support np.lexsort, so use a manual stable sort.
+        order = np.arange(len(values))
+        # bubble or insertion sort is fine for small k
+        for i in range(1, len(values)):
+            j = i
+            while j > 0 and (values[order[j]] > values[order[j-1]] or
+                             (values[order[j]] == values[order[j-1]] and indices[order[j]] < indices[order[j-1]])):
+                order[j], order[j-1] = order[j-1], order[j]
+                j -= 1
+        indices = indices[order]
+        values = values[order]
 
     return values, indices
 
@@ -138,9 +147,9 @@ def topk(query_scores, k, backend="numba", sorted=True):
             raise ValueError(f"k must be a non-negative integer, but got {k}.")
         uns_scores, uns_indices = _numba_sorted_top_k(query_scores, k)
         if sorted:
-            sorted_inds = np.flip(np.argsort(uns_scores))
-            query_inds = uns_indices[sorted_inds]
-            query_scores = uns_scores[sorted_inds]
+            # already sorted inside _numba_sorted_top_k
+            query_inds = uns_indices
+            query_scores = uns_scores
         else:
             query_inds = uns_indices
             query_scores = uns_scores
