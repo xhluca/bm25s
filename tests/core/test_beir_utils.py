@@ -1,8 +1,9 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
-from bm25s.utils.beir import load_qrels
+from bm25s.utils.beir import evaluate, load_qrels
 
 
 class TestLoadQrels(unittest.TestCase):
@@ -37,6 +38,21 @@ class TestLoadQrels(unittest.TestCase):
         self.assertEqual(
             qrels,
             [("q1", "d1", 1), ("q1", "d2", 1), ("q2", "d3", 2), ("q1", "d4", 2)],
+        )
+
+
+class TestEvaluationCutoffs(unittest.TestCase):
+    def test_repeated_cutoff_counts_once(self):
+        # pytrec_eval is optional in the core suite.
+        backend = Mock()
+        backend.RelevanceEvaluator.return_value.evaluate.return_value = {
+            "q": {"ndcg_cut_1": 1.0, "map_cut_1": 1.0, "recall_1": 1.0, "P_1": 1.0}
+        }
+        with patch.dict("sys.modules", {"pytrec_eval": backend}):
+            metrics = evaluate({"q": {"d": 1}}, {"q": {"d": 1.0}}, [1, 1])
+
+        self.assertEqual(
+            metrics, ({"NDCG@1": 1.0}, {"MAP@1": 1.0}, {"Recall@1": 1.0}, {"P@1": 1.0})
         )
 
 

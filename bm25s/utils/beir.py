@@ -354,6 +354,9 @@ def evaluate(
             "Please install pytrec_eval to use this function. You can install it via `pip install pytrec_eval`."
         )
 
+    # Each cutoff has one metric key, so accumulate and average it only once.
+    k_values = list(dict.fromkeys(k_values))
+
     if ignore_identical_ids:
         logger.info(
             "For evaluation, we ignore identical query and document ids (default), please explicitly set ``ignore_identical_ids=False`` to ignore this."
