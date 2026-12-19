@@ -100,3 +100,17 @@ class TestScoringFunctions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEmptyQueryScores(unittest.TestCase):
+    def test_get_scores_empty_list_returns_zeros(self):
+        """Empty token list (stopword-only query) must not crash and must match get_scores_from_ids."""
+        import bm25s
+        retriever = bm25s.BM25(backend="numpy")
+        corpus = ["a cat purrs", "a dog barks"]
+        retriever.index(bm25s.tokenize(corpus, show_progress=False), show_progress=False)
+        scores = retriever.get_scores([])
+        expected = retriever.get_scores_from_ids([])
+        np.testing.assert_array_almost_equal(scores, expected)
+        self.assertEqual(len(scores), 2)
+        self.assertTrue(np.all(scores == 0))

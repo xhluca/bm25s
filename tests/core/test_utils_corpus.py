@@ -57,3 +57,36 @@ class TestUtilsCorpus(unittest.TestCase):
     def tearDown(self):
         # remove the temp dir with rmtree
         shutil.rmtree(self.tmpdirname)
+
+class TestJsonlCorpusConcurrentReads(unittest.TestCase):
+    def test_concurrent_getitem_returns_requested_document(self):
+        """Shared-mmap reads must not race on the cursor (issue #203)."""
+        import sys
+        from concurrent.futures import ThreadPoolExecutor
+        from bm25s.utils.corpus import JsonlCorpus
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corpus.jsonl"
+            n = 100
+            path.write_text(
+                "".join(json.dumps({"id": i}) + "\n" for i in range(n)),
+                encoding="utf-8",
+            )
+            corpus = JsonlCorpus(path, show_progress=False, verbosity=0)
+            interval = sys.getswitchinterval()
+            try:
+                sys.setswitchinterval(1e-6)
+                with ThreadPoolExecutor(8) as pool:
+                    results = list(
+                        pool.map(lambda i: corpus[i % n]["id"], range(5000))
+                    )
+                mismatches = sum(got != (i % n) for i, got in enumerate(results))
+                self.assertEqual(
+                    mismatches,
+                    0,
+                    f"concurrent JsonlCorpus reads returned wrong documents "
+                    f"({mismatches} mismatches)",
+                )
+            finally:
+                sys.setswitchinterval(interval)
+                corpus.close()
