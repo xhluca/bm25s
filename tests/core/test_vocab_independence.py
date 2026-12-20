@@ -1,10 +1,34 @@
 import unittest
+import tempfile
+
+import numpy as np
 
 import bm25s
 from bm25s.tokenization import Tokenizer
 
 
 class TestVocabIndependence(unittest.TestCase):
+    def test_empty_column_with_nonoccurrence_scores(self):
+        for method in ("bm25l", "bm25+"):
+            for backend in ("numpy", "numba"):
+                with self.subTest(method=method, backend=backend):
+                    t = Tokenizer(stopwords=[])
+                    opts = dict(allow_empty=False, show_progress=False)
+                    corpus = t.tokenize(["quartz", "feldspar"], return_as="tuple", **opts)
+                    model = bm25s.BM25(method=method, backend=backend, csc_backend="numpy")
+                    model.index(corpus, show_progress=False)
+                    t.tokenize(["cinnabar"], update_vocab=True, **opts)
+                    mixed = t.tokenize(["quartz cinnabar"], update_vocab=False, return_as="ids", **opts)
+                    known = t.tokenize(["quartz"], update_vocab=False, return_as="ids", **opts)
+                    with tempfile.TemporaryDirectory() as directory:
+                        model.save(directory)
+                        loaded = bm25s.BM25.load(directory, backend=backend)
+                        for index in (model, loaded):
+                            actual = index.retrieve(mixed, k=1, show_progress=False)
+                            expected = index.retrieve(known, k=1, show_progress=False)
+                            np.testing.assert_array_equal(actual.documents, expected.documents)
+                            np.testing.assert_allclose(actual.scores, expected.scores)
+
     def test_index_vocab_is_independent_of_tokenizer_updates(self):
         """Indexing from a tokenizer result must not share the mutable vocab dict.
 

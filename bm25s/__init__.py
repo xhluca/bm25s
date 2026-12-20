@@ -579,6 +579,12 @@ class BM25:
                     new_indptr[: len(indptr)] = indptr
                     new_indptr[len(indptr) :] = indptr[-1]
                     scores["indptr"] = new_indptr
+                if self.nonoccurrence_array is not None:
+                    missing = vocab_dict[""] + 1 - len(self.nonoccurrence_array)
+                    if missing > 0:
+                        self.nonoccurrence_array = np.pad(
+                            self.nonoccurrence_array, (0, missing)
+                        )
 
         self.scores = scores
         self.vocab_dict = vocab_dict
