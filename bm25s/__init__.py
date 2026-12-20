@@ -567,6 +567,18 @@ class BM25:
         if create_empty_token:
             if inferred_corpus_obj != "token_ids" and "" not in vocab_dict:
                 vocab_dict[""] = max(vocab_dict.values()) + 1
+                # The matrix was built without the empty token column.
+                # Append a zero column so the new ID is a valid column index
+                # and scores as zero (correct for unknown tokens or empty queries).
+                # This avoids ID collisions with later tokenizer updates when the
+                # vocabulary was snapshotted.
+                indptr = scores["indptr"]
+                if len(indptr) - 1 < vocab_dict[""] + 1:
+                    # grow indptr to cover the new column (no non-zeros added)
+                    new_indptr = np.empty(vocab_dict[""] + 2, dtype=indptr.dtype)
+                    new_indptr[: len(indptr)] = indptr
+                    new_indptr[len(indptr) :] = indptr[-1]
+                    scores["indptr"] = new_indptr
 
         self.scores = scores
         self.vocab_dict = vocab_dict
