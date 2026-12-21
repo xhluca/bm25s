@@ -1,16 +1,24 @@
 import unittest
 import tempfile
-
 import numpy as np
 
 import bm25s
 from bm25s.tokenization import Tokenizer
 
+try:
+    import numba  # noqa: F401
+    NUMBA_AVAILABLE = True
+except ImportError:
+    NUMBA_AVAILABLE = False
+
 
 class TestVocabIndependence(unittest.TestCase):
     def test_empty_column_with_nonoccurrence_scores(self):
+        backends = ["numpy"]
+        if NUMBA_AVAILABLE:
+            backends.append("numba")
         for method in ("bm25l", "bm25+"):
-            for backend in ("numpy", "numba"):
+            for backend in backends:
                 with self.subTest(method=method, backend=backend):
                     t = Tokenizer(stopwords=[])
                     opts = dict(allow_empty=False, show_progress=False)
