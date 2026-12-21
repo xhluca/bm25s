@@ -218,6 +218,7 @@ class BM25:
         self.methods_requiring_nonoccurrence = ("bm25l", "bm25+")
         self.corpus = corpus
         self._original_version = __version__
+        self._id_to_column = None
         self.csc_backend = csc_backend
 
         if backend == "auto":
@@ -500,6 +501,8 @@ class BM25:
         corpus : Iterable or Tuple or tokenization.Tokenized
             The corpus of documents. This can be either:
             - An iterable of documents, where each document is a list of tokens (strings).
+            - Lists of non-negative integer IDs. IDs may have gaps. Use the original
+              IDs for queries, including after saving and loading the index.
             - A tuple of two elements: the first is the list of unique token IDs (int), and the second is the vocabulary dictionary.
             - An object with the `ids` and `vocab` attributes, which are the unique token IDs and the token IDs for each document, respectively.
 
@@ -515,6 +518,7 @@ class BM25:
             If True, the progress bars will remain after the function completes.
         """
         inferred_corpus_obj = self._infer_corpus_object(corpus)
+        id_to_column = None
 
         if inferred_corpus_obj == "tokens":
             logger.debug(msg="Building index from tokens")
@@ -538,20 +542,30 @@ class BM25:
                     unique_ids.update(doc_ids)
                 # if there's allowed empty token, we need to add it to the vocab_dict to either 0 or max+1
                 if create_empty_token:
-                    if 0 not in unique_ids:
-                        unique_ids.add(0)
-                    else:
-                        unique_ids.add(max(unique_ids) + 1)
+                    empty_id = 0 if 0 not in unique_ids else max(unique_ids) + 1
+                    unique_ids.add(empty_id)
                 
                 # create the vocab_dict from the unique token IDs
-                vocab_dict = {token_id: i for i, token_id in enumerate(unique_ids)}
+                if unique_ids and min(unique_ids) < 0:
+                    raise ValueError("Token IDs must be non-negative.")
+                if unique_ids and max(unique_ids) >= len(unique_ids):
+                    # External tokenizer IDs need not be contiguous in a corpus subset.
+                    id_to_column = self._compact_columns(unique_ids)
+                    corpus_token_ids = [
+                        [id_to_column[token] for token in doc] for doc in corpus_token_ids
+                    ]
+                    vocab_dict = {str(token): token for token in unique_ids}
+                    if create_empty_token:
+                        vocab_dict[""] = vocab_dict.pop(str(empty_id))
+                else:
+                    vocab_dict = {token_id: i for i, token_id in enumerate(unique_ids)}
                 
             else:
                 raise ValueError(
                     "Internal error: Found an invalid corpus object, indicating `_inferred_corpus_object` is not working correctly."
                 )
 
-            unique_token_ids = list(vocab_dict.values())
+            unique_token_ids = list(id_to_column.values() if id_to_column else vocab_dict.values())
             scores = self.build_index_from_ids(
                 unique_token_ids=unique_token_ids,
                 corpus_token_ids=corpus_token_ids,
@@ -565,6 +579,7 @@ class BM25:
 
         self.scores = scores
         self.vocab_dict = vocab_dict
+        self._id_to_column = id_to_column
 
         # we create unique token IDs from the vocab_dict for faster lookup
         self.unique_token_ids_set = set(self.vocab_dict.values())
@@ -578,6 +593,17 @@ class BM25:
             self.vocab_dict[token] for token in query_tokens if token in self.vocab_dict
         ]
 
+    @staticmethod
+    def _compact_columns(token_ids):
+        # Rebuild the same column order after a JSON round trip.
+        return {token: i for i, token in enumerate(sorted(token_ids))}
+
+    def _score_columns(self, token_ids):
+        try:
+            return [self._id_to_column[token] for token in token_ids]
+        except KeyError as exc:
+            raise ValueError(f"Token ID {exc.args[0]} is not in the index.") from exc
+
     def get_scores_from_ids(
         self, query_tokens_ids: List[int], weight_mask=None
     ) -> np.ndarray:
@@ -588,6 +614,8 @@ class BM25:
 
         dtype = np.dtype(self.dtype)
         int_dtype = np.dtype(self.int_dtype)
+        if self._id_to_column is not None:
+            query_tokens_ids = self._score_columns(query_tokens_ids)
         query_tokens_ids: np.ndarray = np.asarray(query_tokens_ids, dtype=int_dtype)
 
         max_token_id = int(query_tokens_ids.max(initial=0))
@@ -863,6 +891,9 @@ class BM25:
                     "The query_tokens must be a list of list of tokens (str for stemmed words, int for token ids matching corpus) or a tuple of two lists: the first list is the list of unique token IDs, and the second list is the list of token IDs for each document."
                 )
 
+            if self._id_to_column is not None:
+                query_tokens_ids = [self._score_columns(q) for q in query_tokens_ids]
+
             res = _retrieve_numba_functional(
                 query_tokens_ids=query_tokens_ids,
                 scores=self.scores,
@@ -1048,6 +1079,8 @@ class BM25:
             version=__version__,
             backend=self.backend,
         )
+        if self._id_to_column is not None:
+            params["compact_token_ids"] = True
         with open(params_path, "w") as f:
             json.dump(params, f, indent=4)
 
@@ -1212,6 +1245,7 @@ class BM25:
             in a more efficient format, but they will not be readable by older versions of numpy.
 
         load_vocab : bool
+            Required for indexes with compacted token IDs to restore their column mapping.
             If True, the vocab dictionary will be loaded from the `vocab_name` file. If False, the vocab dictionary
             will not be loaded, and the `vocab_dict` attribute of the BM25 object will be set to None.
         
@@ -1260,7 +1294,12 @@ class BM25:
         original_version = params.pop("version", None)
         num_docs = params.pop("num_docs", None)
 
+        compact_ids = params.pop("compact_token_ids", False)
         bm25_obj = cls(**params)
+        if compact_ids:
+            if not load_vocab:
+                raise ValueError("Compact token IDs require load_vocab=True.")
+            bm25_obj._id_to_column = cls._compact_columns(vocab_dict.values())
         bm25_obj.vocab_dict = vocab_dict
         bm25_obj._original_version = original_version
         bm25_obj.unique_token_ids_set = set(bm25_obj.vocab_dict.values())
