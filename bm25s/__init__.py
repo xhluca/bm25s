@@ -525,10 +525,15 @@ class BM25:
             if inferred_corpus_obj == "tuple":
                 logger.debug(msg="Building index from IDs")
                 corpus_token_ids, vocab_dict = corpus
+                # Copy so later mutations of a shared tokenizer vocabulary
+                # do not change the finished index.
+                vocab_dict = dict(vocab_dict)
             elif inferred_corpus_obj == "object":
                 logger.debug(msg="Building index from IDs objects")
                 corpus_token_ids = corpus.ids
-                vocab_dict = corpus.vocab
+                # Copy so later mutations of a shared tokenizer vocabulary
+                # do not change the finished index.
+                vocab_dict = dict(corpus.vocab)
             elif inferred_corpus_obj == "token_ids":
                 # we need to create a vocab_dict from the unique token IDs
                 logger.debug(msg="Building index from token IDs")
@@ -562,6 +567,24 @@ class BM25:
         if create_empty_token:
             if inferred_corpus_obj != "token_ids" and "" not in vocab_dict:
                 vocab_dict[""] = max(vocab_dict.values()) + 1
+                # The matrix was built without the empty token column.
+                # Append a zero column so the new ID is a valid column index
+                # and scores as zero (correct for unknown tokens or empty queries).
+                # This avoids ID collisions with later tokenizer updates when the
+                # vocabulary was snapshotted.
+                indptr = scores["indptr"]
+                if len(indptr) - 1 < vocab_dict[""] + 1:
+                    # grow indptr to cover the new column (no non-zeros added)
+                    new_indptr = np.empty(vocab_dict[""] + 2, dtype=indptr.dtype)
+                    new_indptr[: len(indptr)] = indptr
+                    new_indptr[len(indptr) :] = indptr[-1]
+                    scores["indptr"] = new_indptr
+                if self.nonoccurrence_array is not None:
+                    missing = vocab_dict[""] + 1 - len(self.nonoccurrence_array)
+                    if missing > 0:
+                        self.nonoccurrence_array = np.pad(
+                            self.nonoccurrence_array, (0, missing)
+                        )
 
         self.scores = scores
         self.vocab_dict = vocab_dict
