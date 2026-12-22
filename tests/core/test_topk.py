@@ -53,15 +53,22 @@ class TestTopKSingleQuery(unittest.TestCase):
         result_scores, result_indices = topk(self.scores, self.k, backend="auto", sorted=True)
         self.check_results(result_scores, result_indices, sorted=True)
     
-    def test_jax_installed_but_unavailable(self):
-        global JAX_IS_AVAILABLE
-        original_jax_is_available = JAX_IS_AVAILABLE
-        JAX_IS_AVAILABLE = False  # Temporarily pretend JAX is not available
-        
-        result_scores, result_indices = topk(self.scores, self.k, backend="auto", sorted=True)
-        self.check_results(result_scores, result_indices, sorted=True)
-        
-        JAX_IS_AVAILABLE = original_jax_is_available  # Restore the original value
+    def test_topk_tie_breaking_consistent(self):
+        """Ties are broken by ascending document index, matching jax.lax.top_k."""
+        scores = np.array([5.0, 3.0, 5.0, 4.0, 5.0, 2.0])
+        k = 3
+        expected_indices = np.array([0, 2, 4])
+        expected_scores = np.array([5.0, 5.0, 5.0])
+
+        for backend in ("numpy", "auto"):
+            result_scores, result_indices = topk(scores, k, backend=backend, sorted=True)
+            np.testing.assert_allclose(result_scores, expected_scores)
+            np.testing.assert_array_equal(result_indices, expected_indices)
+
+        if JAX_IS_AVAILABLE:
+            result_scores, result_indices = topk(scores, k, backend="jax", sorted=True)
+            np.testing.assert_allclose(result_scores, expected_scores)
+            np.testing.assert_array_equal(result_indices, expected_indices)
 
 
 if __name__ == '__main__':

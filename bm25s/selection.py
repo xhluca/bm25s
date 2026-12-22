@@ -12,29 +12,57 @@ else:
 
 
 def _topk_numpy(query_scores, k, sorted):
-    # https://stackoverflow.com/questions/65038206/how-to-get-indices-of-top-k-values-from-a-numpy-array
-    # np.argpartition is faster than np.argsort, but do not return the values in order
+    """Return the top-k scores and indices, breaking ties by ascending document index.
+
+    This matches the behaviour of jax.lax.top_k so that results are consistent
+    across backends (important for reproducibility).
+    """
+    n = query_scores.shape[0]
+    if k == 0:
+        return query_scores[:0], np.empty(0, dtype=np.intp)
+    if np.isnan(query_scores).any():
+        indices = np.arange(n)
+        order = np.lexsort((indices, -query_scores))[:k]
+        return query_scores[order], order
+    if k >= n:
+        # full ranking
+        indices = np.arange(n)
+        order = np.lexsort((indices, -query_scores))
+        if not sorted:
+            # still return the same set, but order is not guaranteed; we return sorted for consistency
+            pass
+        return query_scores[order][:k], order[:k]
+
+    # Use argpartition to find a threshold efficiently
     partitioned_ind = np.argpartition(query_scores, -k)
-    # Since lit's a single query, we can take the last k elements
-    partitioned_ind = partitioned_ind.take(indices=range(-k, 0))
-    # We use the newly selected indices to find the score of the top-k values
-    partitioned_scores = np.take(query_scores, partitioned_ind)
+    thresh = query_scores[partitioned_ind[-k]]
+
+    # All documents strictly above the threshold must be included
+    greater_mask = query_scores > thresh
+    greater_ind = np.flatnonzero(greater_mask)
+
+    # Among documents at the threshold, take the ones with the smallest indices
+    # until we have exactly k documents
+    tie_mask = query_scores == thresh
+    tie_ind = np.flatnonzero(tie_mask)
+    n_greater = greater_ind.shape[0]
+    n_needed = k - n_greater
+    # sort ties by index (already ascending from flatnonzero) and take the first n_needed
+    selected_ties = tie_ind[:n_needed]
+
+    selected = np.concatenate([greater_ind, selected_ties])
 
     if sorted:
-        # Since our top-k indices are not correctly ordered, we can sort them with argsort
-        # only if sorted=True (otherwise we keep it in an arbitrary order)
-        sorted_trunc_ind = np.flip(np.argsort(partitioned_scores))
-
-        # We again use np.take_along_axis as we have an array of indices that we use to
-        # decide which values to select
-        ind = partitioned_ind[sorted_trunc_ind]
-        query_scores = partitioned_scores[sorted_trunc_ind]
-
+        # sort the selected by score descending, then index ascending
+        sel_scores = query_scores[selected]
+        order = np.lexsort((selected, -sel_scores))
+        final_ind = selected[order]
+        final_scores = sel_scores[order]
     else:
-        ind = partitioned_ind
-        query_scores = partitioned_scores
+        final_ind = selected
+        final_scores = query_scores[selected]
 
-    return query_scores, ind
+    return final_scores, final_ind
 
 
 def _topk_jax(query_scores, k):
