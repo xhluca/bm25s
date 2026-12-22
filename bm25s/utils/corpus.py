@@ -136,6 +136,7 @@ class JsonlCorpus:
         self.path = path
         self.verbosity = verbosity
         self.encoding = encoding
+        self.save_index = save_index
 
         # if the index file does not exist, create it
         if os.path.exists(change_extension(path, ".mmindex.json")):
@@ -218,6 +219,14 @@ class JsonlCorpus:
         Also, if there is an existing file and mmap object, this will close them before reopening.
         """
         self.close()  # close any existing file and mmap objects
+
+        # An empty index is stale if the first records were added after indexing.
+        if not self.mmindex and os.path.getsize(self.path):
+            self.mmindex = find_newline_positions(
+                self.path, show_progress=False, encoding=self.encoding
+            )
+            if self.save_index:
+                save_mmindex(self.mmindex, self.path, encoding=self.encoding)
 
         self.file_obj = open(self.path, "r", encoding=self.encoding)
         # mmap cannot map a zero-length file (ValueError: cannot mmap an empty file).
