@@ -444,11 +444,6 @@ class BM25:
         Low-level function to build the BM25 index from tokens, used by the `index` method.
         You can override this function if you want to build the index in a different way.
         """
-        # Materialize one-shot iterables so the vocabulary and token-ID passes both see every document.
-        # Lists and tuples already support multiple traversals; generators and other iterators do not.
-        if not isinstance(corpus_tokens, (list, tuple)):
-            corpus_tokens = list(corpus_tokens)
-
         unique_tokens = get_unique_tokens(
             corpus_tokens,
             show_progress=show_progress,
@@ -530,15 +525,10 @@ class BM25:
             if inferred_corpus_obj == "tuple":
                 logger.debug(msg="Building index from IDs")
                 corpus_token_ids, vocab_dict = corpus
-                # Copy so later mutations of a shared tokenizer vocabulary
-                # do not change the finished index.
-                vocab_dict = dict(vocab_dict)
             elif inferred_corpus_obj == "object":
                 logger.debug(msg="Building index from IDs objects")
                 corpus_token_ids = corpus.ids
-                # Copy so later mutations of a shared tokenizer vocabulary
-                # do not change the finished index.
-                vocab_dict = dict(corpus.vocab)
+                vocab_dict = corpus.vocab
             elif inferred_corpus_obj == "token_ids":
                 # we need to create a vocab_dict from the unique token IDs
                 logger.debug(msg="Building index from token IDs")
@@ -634,11 +624,6 @@ class BM25:
     ) -> np.ndarray:
         if not isinstance(query_tokens_single, list):
             raise ValueError("The query_tokens must be a list of tokens.")
-
-        # Empty query (e.g. stopword-only) should return zero scores, consistent with
-        # retrieve and get_scores_from_ids.
-        if len(query_tokens_single) == 0:
-            return self.get_scores_from_ids([], weight_mask=weight_mask)
 
         if isinstance(query_tokens_single[0], str):
             query_tokens_ids = self.get_tokens_ids(query_tokens_single)
@@ -840,21 +825,8 @@ class BM25:
                     )
                 query_tokens = tokenization.Tokenized(ids=ids, vocab=vocab)
 
-        # Detect if the index was built from token IDs (int keys in vocab_dict)
-        index_is_id_based = bool(self.vocab_dict) and isinstance(next(iter(self.vocab_dict.keys())), int)
-
         if isinstance(query_tokens, tokenization.Tokenized):
-            if index_is_id_based:
-                # Use the token IDs directly; the query vocab is irrelevant for ID-based indexes
-                query_tokens = query_tokens.ids
-            else:
-                query_tokens = tokenization.convert_tokenized_to_string_list(query_tokens)
-        elif index_is_id_based and isinstance(query_tokens, list) and query_tokens and isinstance(query_tokens[0], list) and query_tokens[0] and isinstance(query_tokens[0][0], str):
-            raise ValueError(
-                "This index was built from token IDs and has no string vocabulary. "
-                "Pass token IDs (list of list of int), a Tokenized object, or a (ids, vocab) tuple. "
-                "String queries are not supported for ID-based indexes."
-            )
+            query_tokens = tokenization.convert_tokenized_to_string_list(query_tokens)
 
         corpus = corpus if corpus is not None else self.corpus
 
