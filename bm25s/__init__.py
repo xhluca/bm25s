@@ -1053,8 +1053,18 @@ class BM25:
 
         corpus = corpus if corpus is not None else self.corpus
 
-        if corpus is not None:
-            with open(save_dir / corpus_name, "wt", encoding="utf-8") as f:
+        corpus_path = save_dir / corpus_name
+        if corpus is None:
+            # Avoid silently reusing a previous corpus file that no longer matches this index
+            if corpus_path.exists():
+                logger.warning(
+                    "No corpus provided for save and none is attached to the model; "
+                    "removing existing corpus file %s to prevent index/corpus mismatch on load.",
+                    corpus_path,
+                )
+                corpus_path.unlink()
+        elif corpus is not None:
+            with open(corpus_path, "wt", encoding="utf-8") as f:
                 # if it's not an iterable, we skip
                 if not isinstance(corpus, Iterable):
                     logger.warning(
