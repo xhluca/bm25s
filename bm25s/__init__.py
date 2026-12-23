@@ -140,6 +140,13 @@ def _is_tuple_of_list_of_tokens(obj):
     return True
 
 
+def _resolve_array_path(path: Path) -> Path:
+    """Accept exact filenames and the .npy suffix appended by np.save."""
+    if not path.name.endswith(".npy") and not path.exists():
+        return path.with_name(path.name + ".npy")
+    return path
+
+
 class BM25:
     def __init__(
         self,
@@ -1112,12 +1119,18 @@ class BM25:
         ----------
         data_name : str
             The name of the file that contains the data array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         indices_name : str
             The name of the file that contains the indices array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         indptr_name : str
             The name of the file that contains the indptr array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         mmap : bool
             Whether to use Memory-map for the np.load function. If false, the arrays will be loaded into memory.
@@ -1130,9 +1143,9 @@ class BM25:
         """
         save_dir = Path(save_dir)
 
-        data_path = save_dir / data_name
-        indices_path = save_dir / indices_name
-        indptr_path = save_dir / indptr_name
+        data_path = _resolve_array_path(save_dir / data_name)
+        indices_path = _resolve_array_path(save_dir / indices_name)
+        indptr_path = _resolve_array_path(save_dir / indptr_name)
 
         mmap_mode = "r" if mmap else None
         data = np.load(data_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
@@ -1180,12 +1193,18 @@ class BM25:
 
         data_name : str
             The name of the file that contains the data array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         indices_name : str
             The name of the file that contains the indices array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         indptr_name : str
             The name of the file that contains the indptr array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         vocab_name : str
             The name of the file that contains the vocab dictionary.
@@ -1195,6 +1214,8 @@ class BM25:
 
         nnoc_name : str
             The name of the file that contains the non-occurrence array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         corpus_name : str
             The name of the file that contains the corpus.
@@ -1294,7 +1315,7 @@ class BM25:
         # if the method is one of BM25L or BM25+, we need to load the non-occurrence array
         # if it does not exist, we raise an error
         if bm25_obj.method in bm25_obj.methods_requiring_nonoccurrence:
-            nnm_path = save_dir / nnoc_name
+            nnm_path = _resolve_array_path(save_dir / nnoc_name)
             if nnm_path.exists():
                 bm25_obj.nonoccurrence_array = np.load(
                     nnm_path, allow_pickle=allow_pickle
