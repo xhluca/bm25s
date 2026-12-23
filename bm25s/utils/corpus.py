@@ -217,6 +217,9 @@ class JsonlCorpus:
         ----
         This is called automatically when the object is created. You don't need to call it manually.
         Also, if there is an existing file and mmap object, this will close them before reopening.
+        If the line index is empty but the corpus now contains records, reopening rebuilds
+        the index. With save_index=True (the default), this also writes the updated index
+        to disk. Set save_index=False to rebuild it in memory only.
         """
         self.close()  # close any existing file and mmap objects
 
