@@ -1119,12 +1119,18 @@ class BM25:
         ----------
         data_name : str
             The name of the file that contains the data array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         indices_name : str
             The name of the file that contains the indices array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         indptr_name : str
             The name of the file that contains the indptr array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         mmap : bool
             Whether to use Memory-map for the np.load function. If false, the arrays will be loaded into memory.
@@ -1187,12 +1193,18 @@ class BM25:
 
         data_name : str
             The name of the file that contains the data array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         indices_name : str
             The name of the file that contains the indices array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         indptr_name : str
             The name of the file that contains the indptr array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         vocab_name : str
             The name of the file that contains the vocab dictionary.
@@ -1202,6 +1214,8 @@ class BM25:
 
         nnoc_name : str
             The name of the file that contains the non-occurrence array.
+            If the exact file is missing, its name is also tried with .npy appended
+            unless it already ends in .npy.
 
         corpus_name : str
             The name of the file that contains the corpus.
