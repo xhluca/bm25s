@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 import bm25s
-from bm25s.utils.corpus import JsonlCorpus, change_extension
+from bm25s.utils.corpus import JsonlCorpus, change_extension, load_mmindex
 
 
 class TestCorpusTruncation(unittest.TestCase):
@@ -60,6 +60,40 @@ class TestCorpusTruncation(unittest.TestCase):
                 self.directory, mmap=True, load_corpus=True, show_progress=False
             )
             self.addCleanup(loaded.corpus.close)
+
+
+class TestPopulatedCorpus(unittest.TestCase):
+    def test_reopen_after_adding_the_first_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corpus.jsonl"
+            path.touch()
+            corpus = JsonlCorpus(path, show_progress=False, verbosity=0)
+            self.assertEqual(len(corpus), 0)
+            corpus.close()
+
+            path.write_text('{"id":1}\n{"id":2}\n', encoding="utf-8")
+            reopened = JsonlCorpus(path, show_progress=False, verbosity=0)
+            try:
+                self.assertEqual(len(reopened), 2)
+                self.assertEqual(reopened[1], {"id": 2})
+                self.assertEqual(load_mmindex(path), reopened.mmindex)
+            finally:
+                reopened.close()
+
+    def test_reload_after_adding_the_first_record_without_saving_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corpus.jsonl"
+            path.touch()
+            corpus = JsonlCorpus(path, show_progress=False, save_index=False, verbosity=0)
+            corpus.close()
+            path.write_text('{"title":"café"}', encoding="utf-8")
+            corpus.load()
+            try:
+                self.assertEqual(len(corpus), 1)
+                self.assertEqual(corpus[0], {"title": "café"})
+                self.assertFalse(path.with_suffix(".mmindex.json").exists())
+            finally:
+                corpus.close()
 
 
 if __name__ == "__main__":
