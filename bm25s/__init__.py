@@ -1055,14 +1055,16 @@ class BM25:
 
         corpus_path = save_dir / corpus_name
         if corpus is None:
-            # Avoid silently reusing a previous corpus file that no longer matches this index
+            # Warn if an existing corpus file would be reused with this index-only save,
+            # which may not match the new index. Preserve the file so intentionally shared
+            # corpora continue to work.
             if corpus_path.exists():
                 logger.warning(
                     "No corpus provided for save and none is attached to the model; "
-                    "removing existing corpus file %s to prevent index/corpus mismatch on load.",
+                    "existing corpus file %s will be reused on load and may not match "
+                    "this index. Pass a corpus or use a fresh directory to avoid mismatch.",
                     corpus_path,
                 )
-                corpus_path.unlink()
         elif corpus is not None:
             with open(corpus_path, "wt", encoding="utf-8") as f:
                 # if it's not an iterable, we skip
