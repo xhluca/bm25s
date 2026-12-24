@@ -12,25 +12,33 @@ class TestMergeCQADupStack(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             dataset = Path(tmpdir) / "cqadupstack"
             subset = dataset / "android"
-            subset.mkdir(parents=True)
-            query = {"_id": "1", "text": "Café ☕ 📱", "metadata": {}}
-            doc = {"_id": "2", "text": "München", "title": "☕", "metadata": {}}
+            (subset / "qrels").mkdir(parents=True)
+            query = {"_id": "café", "text": "Café ☕ 📱", "metadata": {}}
+            doc = {"_id": "münchen", "text": "München", "title": "☕", "metadata": {}}
             for name, row in [("queries.jsonl", query), ("corpus.jsonl", doc)]:
                 (subset / name).write_text(
                     json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8"
                 )
 
+            (subset / "qrels" / "test.tsv").write_text(
+                "query-id\tcorpus-id\tscore\ncafé\tmünchen\t1\n", encoding="utf-8"
+            )
+
             merge_cqa_dupstack(dataset, show_progress=False)
 
             merged = (dataset / "queries.jsonl").read_text(encoding="utf-8")
-            self.assertEqual(json.loads(merged), {**query, "_id": "android_1"})
+            self.assertEqual(json.loads(merged), {**query, "_id": "android_café"})
             self.assertEqual(
                 load_queries(dataset.name, save_dir=tmpdir, show_progress=False),
-                {"android_1": {"text": query["text"]}},
+                {"android_café": {"text": query["text"]}},
             )
             self.assertEqual(
                 load_corpus(dataset.name, save_dir=tmpdir, show_progress=False),
-                {"android_2": {"text": doc["text"], "title": doc["title"]}},
+                {"android_münchen": {"text": doc["text"], "title": doc["title"]}},
+            )
+            self.assertEqual(
+                load_qrels(dataset.name, save_dir=tmpdir, show_progress=False),
+                {"android_café": {"android_münchen": 1}},
             )
 
 
