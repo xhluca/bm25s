@@ -1,8 +1,37 @@
+import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
-from bm25s.utils.beir import load_qrels
+from bm25s.utils.beir import load_corpus, load_qrels, load_queries, merge_cqa_dupstack
+
+
+class TestMergeCQADupStack(unittest.TestCase):
+    def test_unicode_text_round_trips_as_json(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dataset = Path(tmpdir) / "cqadupstack"
+            subset = dataset / "android"
+            subset.mkdir(parents=True)
+            query = {"_id": "1", "text": "Café ☕ 📱", "metadata": {}}
+            doc = {"_id": "2", "text": "München", "title": "☕", "metadata": {}}
+            for name, row in [("queries.jsonl", query), ("corpus.jsonl", doc)]:
+                (subset / name).write_text(
+                    json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8"
+                )
+
+            merge_cqa_dupstack(dataset, show_progress=False)
+
+            merged = (dataset / "queries.jsonl").read_text(encoding="utf-8")
+            self.assertEqual(json.loads(merged), {**query, "_id": "android_1"})
+            self.assertEqual(
+                load_queries(dataset.name, save_dir=tmpdir, show_progress=False),
+                {"android_1": {"text": query["text"]}},
+            )
+            self.assertEqual(
+                load_corpus(dataset.name, save_dir=tmpdir, show_progress=False),
+                {"android_2": {"text": doc["text"], "title": doc["title"]}},
+            )
 
 
 class TestLoadQrels(unittest.TestCase):
