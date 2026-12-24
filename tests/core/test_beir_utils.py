@@ -1,8 +1,45 @@
+import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
-from bm25s.utils.beir import load_qrels
+from bm25s.utils.beir import load_corpus, load_qrels, load_queries, merge_cqa_dupstack
+
+
+class TestMergeCQADupStack(unittest.TestCase):
+    def test_unicode_text_round_trips_as_json(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dataset = Path(tmpdir) / "cqadupstack"
+            subset = dataset / "android"
+            (subset / "qrels").mkdir(parents=True)
+            query = {"_id": "café", "text": "Café ☕ 📱", "metadata": {}}
+            doc = {"_id": "münchen", "text": "München", "title": "☕", "metadata": {}}
+            for name, row in [("queries.jsonl", query), ("corpus.jsonl", doc)]:
+                (subset / name).write_text(
+                    json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8"
+                )
+
+            (subset / "qrels" / "test.tsv").write_text(
+                "query-id\tcorpus-id\tscore\ncafé\tmünchen\t1\n", encoding="utf-8"
+            )
+
+            merge_cqa_dupstack(dataset, show_progress=False)
+
+            merged = (dataset / "queries.jsonl").read_text(encoding="utf-8")
+            self.assertEqual(json.loads(merged), {**query, "_id": "android_café"})
+            self.assertEqual(
+                load_queries(dataset.name, save_dir=tmpdir, show_progress=False),
+                {"android_café": {"text": query["text"]}},
+            )
+            self.assertEqual(
+                load_corpus(dataset.name, save_dir=tmpdir, show_progress=False),
+                {"android_münchen": {"text": doc["text"], "title": doc["title"]}},
+            )
+            self.assertEqual(
+                load_qrels(dataset.name, save_dir=tmpdir, show_progress=False),
+                {"android_café": {"android_münchen": 1}},
+            )
 
 
 class TestLoadQrels(unittest.TestCase):
