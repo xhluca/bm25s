@@ -1,15 +1,21 @@
+import sys
 
 import bm25s
-from mcp.server.fastmcp import FastMCP
+
+try:
+    from mcp.server import MCPServer  # mcp 2 and later
+except ImportError:
+    from mcp.server.fastmcp import FastMCP as MCPServer  # mcp 1
 
 def create_mcp_server(index_dir: str, port: int = 8000):
-    # Initialize FastMCP server
-    mcp = FastMCP("bm25s")
+    # Initialize the MCP server
+    mcp = MCPServer("bm25s")
 
     # Load the index
-    print(f"Loading index from {index_dir}...")
+    # stdout carries the MCP protocol, so messages for people go to stderr
+    print(f"Loading index from {index_dir}...", file=sys.stderr)
     retriever = bm25s.BM25.load(index_dir, load_corpus=True)
-    print("Index loaded successfully.")
+    print("Index loaded successfully.", file=sys.stderr)
 
     @mcp.tool()
     def retrieve(query: str, k: int = 10) -> str:
