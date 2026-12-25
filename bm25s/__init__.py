@@ -972,8 +972,8 @@ class BM25:
             dictionaries with ``id`` and ``text`` fields. Dictionaries, lists, and
             tuples are saved as provided, so dictionary keys are user-defined.
 
-        corpus_name : str
-            The name of the file that will contain the corpus.
+        corpus_name : str or None
+            The name of the file that will contain the corpus. If None, the corpus is not saved.
 
         data_name : str
             The name of the file that will contain the data array.
@@ -1053,12 +1053,16 @@ class BM25:
 
         corpus = corpus if corpus is not None else self.corpus
 
-        corpus_path = save_dir / corpus_name
+        if corpus_name is not None:
+            corpus_path = save_dir / corpus_name
+        else:
+            corpus_path = None
+
         if corpus is None:
             # Warn if an existing corpus file would be reused with this index-only save,
             # which may not match the new index. Preserve the file so intentionally shared
             # corpora continue to work.
-            if corpus_path.exists():
+            if corpus_path is not None and corpus_path.exists():
                 logger.warning(
                     "No corpus provided for save and none is attached to the model; "
                     "existing corpus file %s will be reused on load and may not match "
@@ -1066,43 +1070,46 @@ class BM25:
                     corpus_path,
                 )
         elif corpus is not None:
-            with open(corpus_path, "wt", encoding="utf-8") as f:
-                # if it's not an iterable, we skip
-                if not isinstance(corpus, Iterable):
-                    logger.warning(
-                        "The corpus is not an iterable. Skipping saving the corpus."
-                    )
-
-                for i, doc in enumerate(corpus):
-                    if isinstance(doc, str):
-                        doc = {"id": i, "text": doc}
-                    elif isinstance(doc, (dict, list, tuple)):
-                        doc = doc
-                    else:
+            if corpus_path is None:
+                logger.warning("corpus_name is None; skipping corpus save.")
+            else:
+                with open(corpus_path, "wt", encoding="utf-8") as f:
+                    # if it's not an iterable, we skip
+                    if not isinstance(corpus, Iterable):
                         logger.warning(
-                            f"Document at index {i} is not a string, dictionary, list or tuple. Skipping."
+                            "The corpus is not an iterable. Skipping saving the corpus."
                         )
-                        continue
 
-                    try:
-                        doc_str = json_functions.dumps(doc, ensure_ascii=False)
-                    except Exception as e:
-                        if raise_on_serialization_error:
-                            raise TypeError(
-                                f"Document at index {i} could not be serialized to JSON "
-                                f"({type(e).__name__}: {e}). "
-                                "Skipping it would misalign the saved corpus with the index."
-                            ) from e
-                        logger.warning(
-                            f"Error saving document at index {i}: {e}. "
-                            "Skipping it may misalign the saved corpus with the index."
-                        )
-                    else:
-                        f.write(doc_str + "\n")
+                    for i, doc in enumerate(corpus):
+                        if isinstance(doc, str):
+                            doc = {"id": i, "text": doc}
+                        elif isinstance(doc, (dict, list, tuple)):
+                            doc = doc
+                        else:
+                            logger.warning(
+                                f"Document at index {i} is not a string, dictionary, list or tuple. Skipping."
+                            )
+                            continue
 
-            # also save corpus.mmindex
-            mmidx = utils.corpus.find_newline_positions(save_dir / corpus_name, show_progress=show_progress, leave_progress=leave_progress)
-            utils.corpus.save_mmindex(mmidx, path=save_dir / corpus_name)
+                        try:
+                            doc_str = json_functions.dumps(doc, ensure_ascii=False)
+                        except Exception as e:
+                            if raise_on_serialization_error:
+                                raise TypeError(
+                                    f"Document at index {i} could not be serialized to JSON "
+                                    f"({type(e).__name__}: {e}). "
+                                    "Skipping it would misalign the saved corpus with the index."
+                                ) from e
+                            logger.warning(
+                                f"Error saving document at index {i}: {e}. "
+                                "Skipping it may misalign the saved corpus with the index."
+                            )
+                        else:
+                            f.write(doc_str + "\n")
+
+                # also save corpus.mmindex
+                mmidx = utils.corpus.find_newline_positions(save_dir / corpus_name, show_progress=show_progress, leave_progress=leave_progress)
+                utils.corpus.save_mmindex(mmidx, path=save_dir / corpus_name)
 
     def load_scores(
         self,
