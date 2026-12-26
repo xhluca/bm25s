@@ -581,6 +581,17 @@ class BM25:
     def get_scores_from_ids(
         self, query_tokens_ids: List[int], weight_mask=None
     ) -> np.ndarray:
+        """Score every indexed document for a single query of token IDs.
+
+        An optional ``weight_mask`` scales the final scores by document.
+
+        Raises
+        ------
+        ValueError
+            If a token ID is negative or outside the index. Validation runs
+            before conversion to the index dtype, so large IDs cannot wrap
+            around to valid ones.
+        """
         data = self.scores["data"]
         indices = self.scores["indices"]
         indptr = self.scores["indptr"]
@@ -588,7 +599,10 @@ class BM25:
 
         dtype = np.dtype(self.dtype)
         int_dtype = np.dtype(self.int_dtype)
-        query_tokens_ids: np.ndarray = np.asarray(query_tokens_ids, dtype=int_dtype)
+        query_tokens_ids: np.ndarray = np.asarray(query_tokens_ids)
+
+        if query_tokens_ids.min(initial=0) < 0:
+            raise ValueError("The query token IDs must be non-negative.")
 
         max_token_id = int(query_tokens_ids.max(initial=0))
 
@@ -597,6 +611,9 @@ class BM25:
                 f"The maximum token ID in the query ({max_token_id}) is higher than the number of tokens in the index."
                 "This likely means that the query contains tokens that are not in the index."
             )
+
+        # Validate before narrowing, which can wrap out-of-range IDs to valid ones.
+        query_tokens_ids = query_tokens_ids.astype(int_dtype, copy=False)
 
         scores = self._compute_relevance_from_scores(
             data=data,
@@ -622,6 +639,18 @@ class BM25:
     def get_scores(
         self, query_tokens_single: List[str], weight_mask=None
     ) -> np.ndarray:
+        """Return one score per document for a nonempty list of token strings
+        or a nonempty list of integer token IDs.
+
+        Pass ``weight_mask`` to scale the final scores by document.
+
+        Raises
+        ------
+        ValueError
+            If the query is not a list, its first item is neither a string
+            nor an integer, or a token ID is negative or outside the index.
+            IDs are checked before conversion to the index dtype.
+        """
         if not isinstance(query_tokens_single, list):
             raise ValueError("The query_tokens must be a list of tokens.")
 
