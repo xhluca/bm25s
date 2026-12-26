@@ -223,6 +223,11 @@ for result in results[0]:
 
 The `load` function handles file reading, while `index` handles tokenization, indexing, and provides a simple search interface.
 
+To use the full thread pool, pass `n_jobs=-1` to `search` or `n_threads=-1`
+to `BM25.retrieve`. NumPy uses all available CPUs. Numba uses its configured
+pool size (`NUMBA_NUM_THREADS`), which may be smaller. Retrieval restores
+the caller's previous Numba thread mask on both success and failure.
+
 ## Command-Line Interface
 
 `bm25s` provides a terminal-based CLI for quick indexing and searching without writing Python code.
