@@ -1,5 +1,8 @@
+import codecs
 import json
+import locale
 import logging
+import warnings
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -50,7 +53,33 @@ def postprocess_results_for_eval(results, scores, query_ids):
     return result_dict_for_eval
 
 
+def _input_encoding(path):
+    """Prefer UTF-8, falling back to the previous locale encoding per file."""
+    encoding = locale.getpreferredencoding(False)
+    if codecs.lookup(encoding).name != "utf-8":
+        # Check the whole file before yielding records: switching midway can
+        # corrupt IDs or duplicate rows already written to a merged file.
+        try:
+            with open(path, encoding="utf-8") as stream:
+                while stream.read(1024 * 1024):
+                    pass
+        except UnicodeDecodeError:
+            warnings.warn(
+                f"Reading {path} using {encoding} is deprecated. Convert it to UTF-8.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+            return encoding
+    return "utf-8"
+
+
 def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
+    """Merge missing CQADupStack outputs as UTF-8, leaving existing files intact.
+
+    Legacy locale-encoded inputs trigger a deprecation warning. Queries use
+    raw UTF-8 with orjson and ASCII escapes with the standard library, which
+    preserves escaped lone surrogates.
+    """
     data_path = Path(data_path)
     dataset = data_path.name
     assert dataset == "cqadupstack", "Dataset must be CQADupStack"
@@ -66,7 +95,7 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
                 # get the name of the corpus
                 corpus_name = file.parent.name
 
-                with open(file, "r", encoding="utf-8") as f2:
+                with open(file, "r", encoding=_input_encoding(file)) as f2:
                     for line in tqdm(
                         f2, desc=f"Merging {corpus_name} Corpus", leave=leave_progress, disable=not show_progress
                     ):
@@ -86,7 +115,7 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
                 # get the name of the corpus
                 corpus_name = file.parent.name
 
-                with open(file, "r", encoding="utf-8") as f2:
+                with open(file, "r", encoding=_input_encoding(file)) as f2:
                     for line in tqdm(
                         f2, desc=f"Merging {corpus_name} Queries", leave=leave_progress, disable=not show_progress
                     ):
@@ -94,7 +123,9 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
                         # add the corpus name to _id
                         line["_id"] = f"{corpus_name}_{line['_id']}"
                         # write back to file
-                        f.write(json_functions.dumps(line, ensure_ascii=False))
+                        f.write(json_functions.dumps(
+                            line, ensure_ascii=not json_functions.ORJSON_AVAILABLE
+                        ))
                         f.write("\n")
 
     # now, do the same for qrels/test.tsv
@@ -109,7 +140,7 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
             for file in tqdm(qrels_files, desc="Merging Qrels", leave=leave_progress, disable=not show_progress):
                 # get the name of the corpus
                 corpus_name = file.parent.parent.name
-                with open(file, "r", encoding="utf-8") as f2:
+                with open(file, "r", encoding=_input_encoding(file)) as f2:
                     # skip first line
                     next(f2)
 
@@ -240,6 +271,7 @@ def load_jsonl(
     force_title=False,
     remove=None,
 ):
+    """Read UTF-8 JSONL, warning on fallback to the locale encoding."""
     dataset_path = Path(save_dir) / dataset
     corpus_path = dataset_path / fname
 
@@ -247,7 +279,7 @@ def load_jsonl(
         raise FileNotFoundError(f"Corpus file not found at {corpus_path}")
 
     corpus = []
-    with open(corpus_path, "r", encoding="utf-8") as f:
+    with open(corpus_path, "r", encoding=_input_encoding(corpus_path)) as f:
         # get the number of bytes in the file
         num_lines = sum(1 for i in open(corpus_path, "rb"))
         pbar = tqdm(
@@ -302,9 +334,7 @@ def load_queries(dataset, save_dir="./datasets", show_progress=True, leave_progr
 def load_qrels(
     dataset, split="test", save_dir="./datasets", show_progress=True, leave_progress=False, return_dict=True
 ):
-    """
-    This is tsv files
-    """
+    """Read UTF-8 qrels TSV, warning on fallback to the locale encoding."""
     if split not in ["train", "dev", "test"]:
         raise ValueError("split must be one of ['train', 'dev', 'test']")
 
@@ -315,7 +345,7 @@ def load_qrels(
         raise FileNotFoundError(f"Qrels file not found at {qrels_path}")
 
     qrels = []
-    with open(qrels_path, "r", encoding="utf-8") as f:
+    with open(qrels_path, "r", encoding=_input_encoding(qrels_path)) as f:
         # skip first line
         next(f)
         for line in tqdm(
