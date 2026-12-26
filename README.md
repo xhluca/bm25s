@@ -197,6 +197,13 @@ dictionaries, lists, or tuples that can be serialized to JSON. String entries
 are written to `corpus.jsonl` as `{"id": i, "text": doc}`; dictionaries, lists,
 and tuples are written as provided.
 
+For in-memory retrieval, a list, tuple, or NumPy array can represent one
+document. With `corpus=[["cat", 1], ["dog", 2]]`, a match for document 0 returns the
+whole `["cat", 1]` in one cell. For a list of such entries in memory,
+`documents[0, 0] is corpus[0]` when that document ranks first for query 0.
+Scalar values keep NumPy's usual dtype inference. Indexing a `JsonlCorpus`
+with an array of IDs preserves its shape, with one decoded record per cell.
+
 For an example that shows how to quickly index a 2M-documents corpus (Natural Questions), check out [`examples/index_nq.py`](examples/index_nq.py).
 
 ## High Level API
