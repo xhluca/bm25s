@@ -730,9 +730,12 @@ class BM25:
 
         Parameters
         ----------
-        query_tokens : List[List[str]] or bm25s.tokenization.Tokenized
-            List of list of tokens for each query. If a Tokenized object is provided,
-            it will be converted to a list of list of tokens.
+        query_tokens : List[List[str]], List[List[int]] or bm25s.tokenization.Tokenized
+            One list per query, containing strings or integer token IDs from the
+            corpus vocabulary. A Tokenized object or an `(ids, vocab)` tuple
+            is converted to lists of strings.
+            On the Numba backend, empty rows keep their batch positions and
+            receive zero scores.
 
         corpus : List[Any] or np.ndarray
             List or array aligned with the indexed documents. If provided, the function
@@ -789,7 +792,10 @@ class BM25:
         Raises
         ------
         ValueError
-            If the `query_tokens` is not a list of list of tokens (str) or a tuple of two lists: the first list is the list of unique token IDs, and the second list is the list of token IDs for each document.
+            If `query_tokens` has an unsupported format. On the Numba backend,
+            also raised if the batch mixes strings and integer token IDs or
+            if a token ID falls outside the index after vocabulary filtering
+            and any empty-token fallback.
 
         ImportError
             If the numba backend is selected but numba is not installed.
