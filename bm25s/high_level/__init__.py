@@ -191,7 +191,8 @@ def load(path, document_column=None):
     Returns
     -------
     List[str]
-        A list of strings representing the documents.
+        A list of strings representing the documents. Empty or header-less CSV
+        files return an empty list.
     """
 
     path = Path(path)

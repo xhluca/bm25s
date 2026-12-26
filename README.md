@@ -223,6 +223,8 @@ for result in results[0]:
 
 The `load` function handles file reading, while `index` handles tokenization, indexing, and provides a simple search interface.
 
+Empty input files (including CSVs with no header row) return an empty list from `load`, and `bm25 index` reports `Error: No documents found in the input file.`
+
 ## Command-Line Interface
 
 `bm25s` provides a terminal-based CLI for quick indexing and searching without writing Python code.
