@@ -277,6 +277,10 @@ class Tokenizer:
         """
         Tokenize a list of strings and return a generator of token IDs.
 
+        Stopword filtering precedes vocabulary lookup. After loading stopwords
+        or a vocabulary, even cached words that match a stopword are skipped.
+        Filtering keeps existing vocabulary entries and token IDs intact.
+
         Parameters
         ----------
         texts : List[str]
