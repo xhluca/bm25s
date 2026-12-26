@@ -730,6 +730,8 @@ class BM25:
         n_threads : int
             Number of jobs to run in parallel. If -1, it will use all available CPUs,
             or Numba's configured thread pool when using the numba backend.
+            Numba restores the caller's active thread count after retrieval,
+            including when retrieval raises an exception.
             If 0, it will run the jobs sequentially, without using multiprocessing.
 
         chunksize : int

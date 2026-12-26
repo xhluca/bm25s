@@ -90,6 +90,13 @@ class BM25Search:
         )
 
     def search(self, queries: List[str], k: int = 10, n_jobs: int = 1):
+        """Search the corpus for up to ``k`` matches per query string.
+
+        ``n_jobs`` sets the number of parallel workers. Use -1 for all CPUs
+        on the NumPy backend or the configured pool (``NUMBA_NUM_THREADS``)
+        on the Numba backend. Numba restores the caller's active thread
+        count after the search, even if retrieval raises an exception.
+        """
         # Ensure k is not larger than the corpus size
         num_docs = len(self.corpus)
         if k > num_docs:
