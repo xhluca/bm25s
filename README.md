@@ -388,6 +388,18 @@ For an example of how to use retrieve using the `mmap=True` mode, check out [`ex
 
 ## Tokenization
 
+If the token pattern finds no matches, as with empty, whitespace-only or
+punctuation-only text, `bm25s.tokenize` emits a single `""` token by default
+(`allow_empty=True`). This lets you index even a blank-only corpus, whose
+documents score zero for ordinary query terms. With `allow_empty=False`
+those documents have empty token lists. Stopword filtering still applies
+after splitting.
+
+If your corpus includes such documents, rebuild the index and retokenize
+queries together when changing this option or upgrading from a version
+that reversed its meaning. Token IDs and document-length statistics can
+change.
+
 In addition to using the simple function `bm25s.tokenize`, you can also use the `Tokenizer` class to customize the tokenization process. This is useful when you want to use a different tokenizer, or when you want to use a different tokenization process for queries and documents:
 
 ```python

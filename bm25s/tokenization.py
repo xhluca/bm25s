@@ -627,13 +627,20 @@ def tokenize(
         will disappear after completion. If True, the progress bar will stay on the screen.
 
     allow_empty : bool, optional
-        Whether to allow the splitter to return an empty string. If False, the splitter 
-        will return an empty list, which may cause issues if the tokenizer is not expecting
-        an empty list. If True, the splitter will return a list with a single empty string.
+        If the token pattern finds no matches, use a single empty-string
+        token by default (True). Set to False to return an empty token list.
+        This choice precedes stopword filtering.
+
     Note
     -----
     You may pass a single string or a list of strings. If you pass a single string,
     this function will convert it to a list of strings with a single element.
+
+    The default lets you index a corpus of blank documents. They score zero
+    for ordinary query terms. Without the placeholder, a blank-only corpus
+    has no tokens to index. When changing this option or upgrading from a
+    version that inverted it, rebuild affected indexes and retokenize
+    queries together. Token IDs and document lengths can change.
     """
     if isinstance(texts, str):
         texts = [texts]
