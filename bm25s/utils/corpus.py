@@ -24,6 +24,28 @@ except ImportError:
 
 from . import json_functions
 
+
+def _reshape_corpus_results(results, shape):
+    """Reshape matches without splitting a document across result cells.
+
+    Keep NumPy's inferred dtype for a one-dimensional result. If the entries
+    are ragged or NumPy would add axes, store each original object in a
+    single cell of an object array before restoring the requested shape.
+    """
+    try:
+        array = np.array(results)
+    except ValueError:
+        # Ragged entries cannot be converted to a regular NumPy array.
+        array = None
+
+    if array is None or array.ndim != 1:
+        array = np.empty(len(results), dtype=object)
+        for i, result in enumerate(results):
+            array[i] = result
+
+    return array.reshape(shape)
+
+
 def change_extension(path, new_extension):
     """Replace the final filename extension, or append one if it has none."""
     path = str(path)
@@ -157,6 +179,11 @@ class JsonlCorpus:
         return len(self.mmindex)
 
     def __getitem__(self, index):
+        """Read one record or a selection of records.
+
+        An ndarray of indices returns an array with the same shape. Each
+        cell holds one decoded record, even when that record is a list.
+        """
         # An empty corpus has no lines: integer indexing is out of range, mirroring a
         # regular empty list. Slice/list/ndarray indexing return an empty result.
         if len(self.mmindex) == 0 and isinstance(index, int):
@@ -185,7 +212,7 @@ class JsonlCorpus:
             # was a list, and then reshape it back to the original shape
             index_flat = index.flatten().tolist()
             results = [self.__getitem__(i) for i in index_flat]
-            reshaped = np.array(results).reshape(index.shape)
+            reshaped = _reshape_corpus_results(results, index.shape)
             return reshaped
         
         raise TypeError("Invalid index type")

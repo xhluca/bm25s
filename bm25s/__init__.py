@@ -703,6 +703,10 @@ class BM25:
             application objects; dictionaries do not require any specific keys. You do
             not have to provide the original documents. For example, you can provide
             unique IDs here and retrieve the actual documents from another source.
+            If the matched entries would add array dimensions or form a
+            ragged array, each cell of the object array refers to the
+            original entry in the Python list. Scalar matches retain
+            NumPy's usual dtype inference.
 
         k : int
             Number of documents to retrieve for each query.
@@ -929,7 +933,7 @@ class BM25:
             else:
                 index_flat = indices.flatten().tolist()
                 results = [corpus[i] for i in index_flat]
-                retrieved_docs = np.array(results).reshape(indices.shape)
+                retrieved_docs = utils.corpus._reshape_corpus_results(results, indices.shape)
 
         if return_as == "tuple":
             return Results(documents=retrieved_docs, scores=scores)
