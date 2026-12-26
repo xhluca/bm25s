@@ -438,6 +438,24 @@ You can find advanced examples in [examples/tokenizer_class.py](examples/tokeniz
 * Use the tokenizer in generator mode to save memory by `yield`ing one document at a time.
 * Pass different outputs of the tokenizer to the `BM25.retrieve` function.
 
+### Languages with one-letter words
+
+The default pattern, `r"(?u)\b\w\w+\b"`, keeps only words of two or more characters, like scikit-learn. Languages such as Vietnamese have many one-letter words that carry meaning (`ở`, `ý`, `ô`), and the default drops them silently. To keep them, use `\w+` and turn off the English stopwords:
+
+```python
+import unicodedata
+import bm25s
+from bm25s.tokenization import Tokenizer
+
+corpus = ["Người lao động ở lại làm việc.", "Người lao động có ý kiến về hợp đồng."]
+corpus = [unicodedata.normalize("NFC", text) for text in corpus]
+
+tokens = bm25s.tokenize(corpus, token_pattern=r"(?u)\b\w+\b", stopwords=None)
+# or: Tokenizer(splitter=r"(?u)\b\w+\b", stopwords=None)
+```
+
+Normalize the text to NFC first. In decomposed (NFD) text, a letter such as `ở` is a base letter followed by combining marks, which `\w` does not match.
+
 
 
 ## Variants
