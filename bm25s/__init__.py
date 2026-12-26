@@ -581,6 +581,17 @@ class BM25:
     def get_scores_from_ids(
         self, query_tokens_ids: List[int], weight_mask=None
     ) -> np.ndarray:
+        """Score every indexed document for a single query of token IDs.
+
+        An optional ``weight_mask`` scales the final scores by document.
+
+        Raises
+        ------
+        ValueError
+            If a token ID is negative or outside the index. Validation runs
+            before conversion to the index dtype, so large IDs cannot wrap
+            around to valid ones.
+        """
         data = self.scores["data"]
         indices = self.scores["indices"]
         indptr = self.scores["indptr"]
@@ -628,6 +639,18 @@ class BM25:
     def get_scores(
         self, query_tokens_single: List[str], weight_mask=None
     ) -> np.ndarray:
+        """Return one score per document for a nonempty list of token strings
+        or a nonempty list of integer token IDs.
+
+        Pass ``weight_mask`` to scale the final scores by document.
+
+        Raises
+        ------
+        ValueError
+            If the query is not a list, its first item is neither a string
+            nor an integer, or a token ID is negative or outside the index.
+            IDs are checked before conversion to the index dtype.
+        """
         if not isinstance(query_tokens_single, list):
             raise ValueError("The query_tokens must be a list of tokens.")
 
