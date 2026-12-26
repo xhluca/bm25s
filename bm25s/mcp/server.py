@@ -8,6 +8,15 @@ except ImportError:
     from mcp.server.fastmcp import FastMCP as MCPServer  # mcp 1
 
 def create_mcp_server(index_dir: str, port: int = 8000):
+    """
+    Create an MCP server for a saved BM25S index. Works with mcp 1 and mcp 2.
+
+    Startup messages go to stderr, because stdout carries the MCP protocol.
+
+    Args:
+        index_dir: Path to a saved BM25S index, including its corpus.
+        port: Not used. The server talks over stdio.
+    """
     # Initialize the MCP server
     mcp = MCPServer("bm25s")
 

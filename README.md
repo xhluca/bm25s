@@ -566,6 +566,8 @@ uv pip install "bm25s[mcp]"
 uv pip install -e ".[mcp]"
 ```
 
+Both mcp 1 and mcp 2 are supported. The server writes its startup messages to stderr, because stdout carries the MCP protocol.
+
 ### Launching the Server
 
 You can launch the MCP server using the `bm25` CLI:

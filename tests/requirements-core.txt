@@ -1,3 +1,3 @@
 # Install the extras exercised by core, Numba, and high-level tests.
-# Evaluation and MCP dependencies are not needed by these suites.
+# Evaluation dependencies are not needed by these suites. The MCP test has its own CI job.
 -e .[core,selection,indexing,hf,cli]
