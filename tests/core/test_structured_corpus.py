@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 
@@ -19,6 +20,9 @@ class TestStructuredCorpus(unittest.TestCase):
         self.queries = [["cat"], ["dog"]]
 
     def test_sequence_entries_remain_whole_documents(self):
+        class Record:
+            pass
+
         cycle = []
         cycle.append(cycle)
         deep = [1]
@@ -29,6 +33,10 @@ class TestStructuredCorpus(unittest.TestCase):
             [("cat", 1), ("dog", 2), ("bird", 3)],
             [[1], [2, 3], []],
             [[np.int32(1)], [np.int32(2), None], []],
+            [[{1}], [{2}, {3}], []],
+            [[range(1)], [range(2), range(3)], []],
+            [[bytearray(1), frozenset()], [memoryview(b"abc")], []],
+            [[Record()], [Decimal(2), Record()], []],
             [cycle, deep, []],
             [np.array([1]), np.array([2, 3]), np.array([])],
             [[], [], []],
@@ -100,11 +108,17 @@ class TestStructuredCorpus(unittest.TestCase):
         class Document:
             __array__ = partial(np.array, [[1], [2, 3]], dtype=int)
 
-        with self.assertRaises(ValueError):
-            self.retriever.retrieve(
-                self.queries, corpus=[[Document()], [1, 2], []], k=1,
-                backend_selection=self.backend, show_progress=False,
-            )
+        class Record:
+            pass
+
+        record = Record()
+        record.__array__ = Document.__array__
+        for entry in (Document(), record):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                self.retriever.retrieve(
+                    self.queries, corpus=[[entry], [1, 2], []], k=1,
+                    backend_selection=self.backend, show_progress=False,
+                )
 
     def test_nested_decoding_errors_propagate(self):
         with self.assertRaises(UnicodeDecodeError):

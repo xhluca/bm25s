@@ -201,10 +201,10 @@ For in-memory retrieval, a list, tuple, or NumPy array can represent one
 document. With `corpus=[["cat", 1], ["dog", 2]]`, a match for document 0 returns the
 whole `["cat", 1]` in one cell. For a list of such entries in memory,
 `documents[0, 0] is corpus[0]` when that document ranks first for query 0.
-Scalar values keep NumPy's usual dtype inference. The fallback for ragged
-lists and tuples applies to built-in and NumPy values. If an application
-object raises an error during conversion, retrieval propagates that error,
-even when the object is nested inside a document.
+Scalar values keep NumPy's usual dtype inference. Ragged lists and tuples
+of plain values also stay intact. If an application object raises an error
+during conversion, retrieval propagates that error, even when the object
+is nested inside a document.
 
 Indexing a `JsonlCorpus` with an array of IDs preserves its shape, with one
 decoded record per cell.

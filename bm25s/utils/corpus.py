@@ -1,6 +1,8 @@
 import logging
 import mmap
 import os
+from inspect import getattr_static
+from types import WrapperDescriptorType
 
 import numpy as np
 
@@ -25,6 +27,22 @@ except ImportError:
 from . import json_functions
 
 
+def _is_plain_record(value):
+    """Check for array and sequence hooks without invoking descriptors."""
+    kind = type(value)
+    if type(kind) is not type or issubclass(kind, (int, float, complex, str, bytes)):
+        return False
+    if type(getattr_static(value, "__getattribute__")) is not WrapperDescriptorType:
+        return False
+    return all(
+        getattr_static(value, name, None) is None
+        for name in (
+            "__array__", "__array_interface__", "__array_struct__",
+            "__getattr__", "__getitem__",
+        )
+    )
+
+
 def _is_ragged_corpus_error(error, results):
     """Recognize NumPy shape errors without retrying any conversion hooks."""
     # A Python hook may raise the same error and even mutate its container.
@@ -33,10 +51,11 @@ def _is_ragged_corpus_error(error, results):
     if not str(error).startswith("setting an array element with a sequence."):
         return False
 
-    # Native hooks may leave no Python frame. Only accept plain data, using
-    # exact types so subclasses cannot override conversion or iteration.
+    # Native hooks may leave no Python frame. Only traverse exact lists and
+    # tuples so we never invoke an application's iterator a second time.
     plain = (
         str, bytes, int, float, complex, bool, dict, type(None), object,
+        range, bytearray, memoryview, set, frozenset,
         np.ndarray, *np.sctypeDict.values(),
     )
     seen = set()
@@ -48,7 +67,7 @@ def _is_ragged_corpus_error(error, results):
                 if id(value) not in seen:
                     seen.add(id(value))
                     pending.append(value)
-            elif not any(kind is t for t in plain):
+            elif not any(kind is t for t in plain) and not _is_plain_record(value):
                 return False
     return True
 
@@ -56,9 +75,9 @@ def _is_ragged_corpus_error(error, results):
 def _reshape_corpus_results(results, shape):
     """Reshape matches without splitting a document across result cells.
 
-    Keep NumPy's inferred dtype for a one-dimensional result. If the entries
-    are ragged plain data or NumPy would add axes, store each original object in a
-    single cell of an object array before restoring the requested shape.
+    Keep NumPy's inferred dtype for a one-dimensional result. For ragged
+    data or extra axes, store each original entry in one object-array cell
+    before restoring the requested shape.
     Propagate conversion errors from application objects, even in nested entries.
     """
     try:

@@ -703,11 +703,11 @@ class BM25:
             application objects; dictionaries do not require any specific keys. You do
             not have to provide the original documents. For example, you can provide
             unique IDs here and retrieve the actual documents from another source.
-            If the matches would add array dimensions or form a ragged
-            array of built-in or NumPy values, each cell of the object
-            array refers to the original entry in the Python list. Scalar
-            matches retain NumPy's usual dtype inference. Errors from
-            application conversion methods propagate, even for nested values.
+            If the matched entries would add array dimensions or form a
+            ragged array of plain data, each cell of the object array refers
+            to the original entry in the Python list. Scalar matches retain
+            NumPy's usual dtype inference. Errors from application conversion
+            methods propagate, even for nested values.
 
         k : int
             Number of documents to retrieve for each query.
