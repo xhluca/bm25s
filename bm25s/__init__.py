@@ -973,7 +973,10 @@ class BM25:
             tuples are saved as provided, so dictionary keys are user-defined.
 
         corpus_name : str or None
-            The name of the file that will contain the corpus. If None, the corpus is not saved.
+            The name of the file that will contain the corpus. If None, the corpus
+            is not saved. Use the default ``load_corpus=False`` when loading an
+            index without a corpus filename. An index-only save preserves an
+            existing regular corpus file and warns about possible reuse.
 
         data_name : str
             The name of the file that will contain the data array.
@@ -1053,23 +1056,22 @@ class BM25:
 
         corpus = corpus if corpus is not None else self.corpus
 
-        if corpus_name is not None:
+        corpus_path = None
+        if corpus_name is not None and (
+            corpus is not None or isinstance(corpus_name, (str, os.PathLike))
+        ):
             corpus_path = save_dir / corpus_name
-        else:
-            corpus_path = None
 
         if corpus is None:
-            # Warn if an existing corpus file would be reused with this index-only save,
-            # which may not match the new index. Preserve the file so intentionally shared
-            # corpora continue to work.
-            if corpus_path is not None and corpus_path.exists():
+            if corpus_path is not None and os.path.isfile(corpus_path):
                 logger.warning(
                     "No corpus provided for save and none is attached to the model; "
-                    "existing corpus file %s will be reused on load and may not match "
-                    "this index. Pass a corpus or use a fresh directory to avoid mismatch.",
+                    "loading with load_corpus=True and the same corpus_name may reuse "
+                    "existing corpus file %s and return documents from a previous "
+                    "index. Pass a corpus or use a fresh directory to avoid mismatch.",
                     corpus_path,
                 )
-        elif corpus is not None:
+        else:
             if corpus_path is None:
                 logger.warning("corpus_name is None; skipping corpus save.")
             else:

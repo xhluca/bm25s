@@ -5,6 +5,15 @@ import bm25s
 
 
 class TestSaveCorpusMismatch(unittest.TestCase):
+    def test_index_only_save_accepts_unused_corpus_names(self):
+        model = bm25s.BM25()
+        model.index([["alpha"]], show_progress=False)
+        for corpus_name in (123, b"corpus.jsonl", "x" * 5000):
+            with self.subTest(corpus_name_type=type(corpus_name)), TemporaryDirectory() as path:
+                model.save(path, corpus_name=corpus_name, show_progress=False)
+                loaded = bm25s.BM25.load(path, show_progress=False)
+                self.assertIsNone(loaded.corpus)
+
     def test_index_only_save_warns_on_existing_corpus(self):
         with TemporaryDirectory() as path:
             old = bm25s.BM25()

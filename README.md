@@ -159,6 +159,12 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
+An index-only save preserves an existing corpus file and warns that
+`load_corpus=True` with the same `corpus_name` may pair the new index with older
+documents. To keep the index and documents aligned, pass a matching corpus or
+save to a new directory.
+
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass
