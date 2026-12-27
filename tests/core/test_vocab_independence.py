@@ -13,6 +13,19 @@ except ImportError:
 
 
 class TestVocabIndependence(unittest.TestCase):
+    def test_unused_sparse_vocab_id_does_not_expand_score_arrays(self):
+        for method in ("lucene", "bm25l"):
+            with self.subTest(method=method):
+                model = bm25s.BM25(method=method, backend="numpy", csc_backend="numpy")
+                model.index(([[0], [0]], {"known": 0, "unused": 1000}), show_progress=False)
+
+                self.assertEqual(len(model.scores["indptr"]), 3)
+                if method == "bm25l":
+                    self.assertEqual(len(model.nonoccurrence_array), 2)
+                self.assertEqual(model.get_scores_from_ids([0]).shape, (2,))
+                with self.assertRaises(ValueError):
+                    model.get_scores_from_ids([2])
+
     def test_empty_column_with_nonoccurrence_scores(self):
         backends = ["numpy"]
         if NUMBA_AVAILABLE:
