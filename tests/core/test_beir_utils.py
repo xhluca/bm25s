@@ -24,6 +24,31 @@ class TestEvaluate(unittest.TestCase):
             evaluate(qrels, results, [1], ignore_identical_ids=False)
             score.assert_called_with({"q1": {"q1": 2.0, "d1": 1.0}})
 
+    def test_filtering_combines_scores_across_batches(self):
+        results = {str(i): {str(i): 2.0, "d": 1.0} for i in range(64)}
+        results["other"] = {"d": 1.0}
+        qrels = {qid: {"d": 1} for qid in results}
+        pytrec_eval = Mock()
+        score = pytrec_eval.RelevanceEvaluator.return_value.evaluate
+
+        def evaluate_batch(batch):
+            return {
+                qid: {key: float(qid == "other") for key in
+                      ("ndcg_cut_1", "map_cut_1", "recall_1", "P_1")}
+                for qid in batch
+            }
+
+        score.side_effect = evaluate_batch
+        with patch.dict("sys.modules", {"pytrec_eval": pytrec_eval}):
+            metrics = evaluate(qrels, results, [1])
+
+        self.assertGreater(score.call_count, 1)
+        observed = {qid: docs for call in score.call_args_list
+                    for qid, docs in call.args[0].items()}
+        self.assertEqual(observed, {qid: {"d": 1.0} for qid in results})
+        self.assertEqual(metrics[2], {"Recall@1": round(1 / 65, 5)})
+        self.assertTrue(all(str(i) in results[str(i)] for i in range(64)))
+
 
 class TestLoadQrels(unittest.TestCase):
     def setUp(self):
