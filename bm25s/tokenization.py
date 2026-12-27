@@ -629,17 +629,18 @@ def tokenize(
     allow_empty : bool, optional
         If the token pattern finds no matches, use a single empty-string
         token by default (True). Set to False to return an empty token list.
-        This choice precedes stopword filtering.
+        If `""` is in `stopwords`, filtering removes the placeholder even
+        when `allow_empty` is True.
 
     Note
     -----
     You may pass a single string or a list of strings. If you pass a single string,
     this function will convert it to a list of strings with a single element.
 
-    The default lets you index a corpus of blank documents. They score zero
-    for ordinary query terms. Without the placeholder, a blank-only corpus
-    has no tokens to index. When changing this option or upgrading from a
-    version that inverted it, rebuild affected indexes and retokenize
+    With the default settings, you can index a blank-only corpus. Its
+    documents score zero for ordinary query terms. Without the placeholder,
+    the corpus has no tokens to index. When changing this option or upgrading
+    from a version that inverted it, rebuild affected indexes and retokenize
     queries together. Token IDs and document lengths can change.
     """
     if isinstance(texts, str):

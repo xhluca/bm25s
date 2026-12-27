@@ -389,11 +389,13 @@ For an example of how to use retrieve using the `mmap=True` mode, check out [`ex
 ## Tokenization
 
 If the token pattern finds no matches, as with empty, whitespace-only or
-punctuation-only text, `bm25s.tokenize` emits a single `""` token by default
-(`allow_empty=True`). This lets you index even a blank-only corpus, whose
-documents score zero for ordinary query terms. With `allow_empty=False`
-those documents have empty token lists. Stopword filtering still applies
-after splitting.
+punctuation-only text, `bm25s.tokenize` inserts a single `""` token before
+stopword filtering by default (`allow_empty=True`). With `allow_empty=False`,
+those documents have empty token lists.
+
+With the default settings, you can index a blank-only corpus. Its documents
+score zero for ordinary query terms. If `""` is in `stopwords`, filtering
+removes the placeholder, leaving a blank-only corpus with no tokens to index.
 
 If your corpus includes such documents, rebuild the index and retokenize
 queries together when changing this option or upgrading from a version
