@@ -167,6 +167,10 @@ strings to `bm25s.tokenize()`, then pass the resulting tokenized corpus to
 `retrieve(...)`, and `save(...)` is the list of values returned for matching
 document IDs.
 
+You can pass an iterator of tokenized documents or integer token ID lists to
+`retriever.index()`. Indexing consumes the iterator. Create a fresh iterator
+if you need to index those documents again.
+
 Both plain strings and dictionaries are valid corpus entries:
 
 ```python

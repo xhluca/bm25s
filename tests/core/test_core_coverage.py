@@ -470,5 +470,19 @@ class TestBM25LoadingSaving(unittest.TestCase):
         np.testing.assert_array_equal(iter_results.documents, list_results.documents)
 
 
+    def test_index_one_shot_id_iterable_matches_list(self):
+        docs = [[1], [2, 1], []]
+        expected = BM25()
+        expected.index(docs, show_progress=False)
+        actual = BM25()
+        actual.index(iter(docs), show_progress=False)
+
+        options = {"k": 3, "show_progress": False, "backend_selection": "numpy"}
+        expected_results = expected.retrieve([[1]], **options)
+        actual_results = actual.retrieve([[1]], **options)
+        np.testing.assert_array_equal(actual_results.documents, expected_results.documents)
+        np.testing.assert_allclose(actual_results.scores, expected_results.scores)
+
+
 if __name__ == "__main__":
     unittest.main()

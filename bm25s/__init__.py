@@ -443,10 +443,9 @@ class BM25:
         """
         Low-level function to build the BM25 index from tokens, used by the `index` method.
         You can override this function if you want to build the index in a different way.
+        One-shot inputs are consumed once before building the vocabulary and index.
         """
-        # Materialize one-shot iterables so the vocabulary and token-ID passes both see every document.
-        # Lists and tuples already support multiple traversals; generators and other iterators do not.
-        if not isinstance(corpus_tokens, (list, tuple)):
+        if type(corpus_tokens) not in (list, tuple):
             corpus_tokens = list(corpus_tokens)
 
         unique_tokens = get_unique_tokens(
@@ -518,7 +517,17 @@ class BM25:
 
         leave_progress : bool
             If True, the progress bars will remain after the function completes.
+
+        One-shot document iterators are consumed once. Pass a fresh iterator
+        to index the same documents again.
         """
+        if (
+            isinstance(corpus, Iterable)
+            and type(corpus) not in (list, tuple)
+            and not (isinstance(corpus, tuple) and len(corpus) == 2)
+            and not (hasattr(corpus, "ids") and hasattr(corpus, "vocab"))
+        ):
+            corpus = list(corpus)
         inferred_corpus_obj = self._infer_corpus_object(corpus)
 
         if inferred_corpus_obj == "tokens":
