@@ -514,7 +514,7 @@ class BM25:
         leave_progress : bool
             If True, the progress bars will remain after the function completes.
 
-        Tokenizer vocabularies are copied when indexing. A late empty token
+        Plain dictionary vocabularies are copied when indexing. A late empty token
         gets a zero-score column when its ID immediately follows the existing
         columns. Sparse IDs do not expand the score arrays.
         """
@@ -529,15 +529,14 @@ class BM25:
             if inferred_corpus_obj == "tuple":
                 logger.debug(msg="Building index from IDs")
                 corpus_token_ids, vocab_dict = corpus
-                # Copy so later mutations of a shared tokenizer vocabulary
-                # do not change the finished index.
-                vocab_dict = dict(vocab_dict)
+                if type(vocab_dict) is dict:
+                    vocab_dict = vocab_dict.copy()
             elif inferred_corpus_obj == "object":
                 logger.debug(msg="Building index from IDs objects")
                 corpus_token_ids = corpus.ids
-                # Copy so later mutations of a shared tokenizer vocabulary
-                # do not change the finished index.
-                vocab_dict = dict(corpus.vocab)
+                vocab_dict = corpus.vocab
+                if type(vocab_dict) is dict:
+                    vocab_dict = vocab_dict.copy()
             elif inferred_corpus_obj == "token_ids":
                 # we need to create a vocab_dict from the unique token IDs
                 logger.debug(msg="Building index from token IDs")

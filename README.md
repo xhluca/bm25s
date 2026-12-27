@@ -167,8 +167,8 @@ strings to `bm25s.tokenize()`, then pass the resulting tokenized corpus to
 `retrieve(...)`, and `save(...)` is the list of values returned for matching
 document IDs.
 
-`BM25.index()` copies the vocabulary from tokenizer results so later tokenizer
-updates leave the existing index unchanged. A late empty token gets a
+`BM25.index()` copies plain dictionary vocabularies from tokenizer results so
+later tokenizer updates leave the existing index unchanged. A late empty token gets a
 zero-score column when its ID immediately follows the existing columns.
 Unused sparse IDs do not enlarge the score arrays.
 

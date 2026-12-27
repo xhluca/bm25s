@@ -13,6 +13,31 @@ except ImportError:
 
 
 class TestVocabIndependence(unittest.TestCase):
+    def test_index_preserves_custom_vocabulary_lookups(self):
+        class CaseInsensitiveDict(dict):
+            def __contains__(self, key):
+                return super().__contains__(key.lower())
+
+            def __getitem__(self, key):
+                return super().__getitem__(key.lower())
+
+        for corpus_type in (tuple, bm25s.tokenization.Tokenized._make):
+            with self.subTest(corpus_type=corpus_type):
+                model = bm25s.BM25()
+                corpus = corpus_type(([[0], [0]], CaseInsensitiveDict(quartz=0)))
+                model.index(corpus, create_empty_token=False, show_progress=False)
+                expected = model.get_scores(["quartz"])
+                self.assertTrue(np.all(expected > 0))
+                np.testing.assert_array_equal(model.get_scores(["QUARTZ"]), expected)
+
+    def test_index_snapshots_plain_tuple_vocabulary(self):
+        vocabulary = {"quartz": 0}
+        model = bm25s.BM25()
+        model.index(([[0], [0]], vocabulary), show_progress=False)
+        vocabulary["feldspar"] = 0
+        self.assertNotIn("feldspar", model.vocab_dict)
+        np.testing.assert_array_equal(model.get_scores(["feldspar"]), [0, 0])
+
     def test_unused_sparse_vocab_id_does_not_expand_score_arrays(self):
         for method in ("lucene", "bm25l"):
             with self.subTest(method=method):
