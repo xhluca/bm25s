@@ -38,7 +38,16 @@ def _topk_numpy(query_scores, k, sorted):
 
 
 def _topk_jax(query_scores, k):
-    topk_scores, topk_indices = jax.lax.top_k(query_scores, k)
+    # JAX defaults to float32, which can turn distinct scores into a tie at k.
+    if getattr(query_scores, "dtype", None) == np.float64:
+        try:
+            from jax import enable_x64
+        except ImportError:
+            from jax.experimental import enable_x64
+        with enable_x64():
+            topk_scores, topk_indices = jax.lax.top_k(query_scores, k)
+    else:
+        topk_scores, topk_indices = jax.lax.top_k(query_scores, k)
     topk_scores = np.asarray(topk_scores)
     topk_indices = np.asarray(topk_indices)
 
