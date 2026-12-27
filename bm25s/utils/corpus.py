@@ -1,7 +1,6 @@
 import logging
 import mmap
 import os
-from threading import Lock
 
 import numpy as np
 
@@ -72,6 +71,14 @@ def load_mmindex(path, encoding="utf-8"):
         return json_functions.loads(f.read())
 
 
+def _read_mapped_line(mmap_obj, start):
+    size = len(mmap_obj)
+    if not 0 <= start <= size:
+        raise ValueError("seek out of range")
+    newline = mmap_obj.find(b"\n", start)
+    return mmap_obj[start : size if newline == -1 else newline + 1]
+
+
 # now we can jump to any line in the file thanks to the index and mmap
 def get_line(
     path,
@@ -81,6 +88,13 @@ def get_line(
     file_obj=None,
     mmap_obj=None,
 ) -> str:
+    """Read the line at an absolute byte offset without moving a shared cursor.
+
+    An offset outside the mapping raises ValueError. Keep supplied mappings
+    open until readers finish.
+    """
+    if mmap_obj is not None:
+        return _read_mapped_line(mmap_obj, mmindex[index]).decode(encoding)
     path = str(path)
     if file_obj is None:
         file_obj = open(path, "r", encoding=encoding)
@@ -88,22 +102,13 @@ def get_line(
     else:
         CLOSE_FILE = False
 
-    if mmap_obj is None:
-        mmap_obj = mmap.mmap(file_obj.fileno(), 0, access=mmap.ACCESS_READ)
-        CLOSE_MMAP = True
-    else:
-        CLOSE_MMAP = False
-
-    mmap_obj.seek(mmindex[index])
-    result = mmap_obj.readline().decode(encoding)
-
-    if CLOSE_MMAP:
-        mmap_obj.close()
-
-    if CLOSE_FILE:
-        file_obj.close()
-
-    return result
+    try:
+        with mmap.mmap(file_obj.fileno(), 0, access=mmap.ACCESS_READ) as mapping:
+            mapping.seek(mmindex[index])
+            return mapping.readline().decode(encoding)
+    finally:
+        if CLOSE_FILE:
+            file_obj.close()
 
 
 class JsonlCorpus:
@@ -155,8 +160,6 @@ class JsonlCorpus:
 
             self.mmindex = mmindex
 
-        self._read_lock = Lock()
-
         # Finally, open the file and mmap objects
         self.load()
 
@@ -164,19 +167,13 @@ class JsonlCorpus:
         return len(self.mmindex)
 
     def __getitem__(self, index):
-        # An empty corpus has no lines: integer indexing is out of range, mirroring a
-        # regular empty list. Slice/list/ndarray indexing return an empty result.
-        if len(self.mmindex) == 0 and isinstance(index, int):
-            raise IndexError("index out of range for empty JsonlCorpus")
-
-        # handle multiple indices
         if isinstance(index, int):
             mmap_obj = self.mmap_obj
             if mmap_obj is not None:
-                with self._read_lock:
-                    mmap_obj.seek(self.mmindex[index])
-                    line = mmap_obj.readline()
+                line = _read_mapped_line(mmap_obj, self.mmindex[index])
                 return json_functions.loads(line.decode(self.encoding))
+            if not self.mmindex:
+                raise IndexError("index out of range for empty JsonlCorpus")
             return json_functions.loads(
                 get_line(self.path, index, self.mmindex, encoding=self.encoding)
             )

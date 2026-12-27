@@ -67,13 +67,30 @@ class TestJsonlCorpusConcurrentReads(unittest.TestCase):
             path.write_bytes(b'{"id": 0}\n{"id": 1}\n')
             corpus = JsonlCorpus(path, show_progress=False, verbosity=0)
             try:
-                for offset in (-len(b'{"id": 1}\n'), path.stat().st_size + 1):
+                for offset in (-len(b'{"id": 1}\n'), -1_000_000, path.stat().st_size + 1):
                     with self.subTest(offset=offset):
                         corpus.mmindex[0] = offset
-                        with self.assertRaises(ValueError):
+                        with self.assertRaisesRegex(ValueError, "^seek out of range$"):
                             corpus[0]
             finally:
                 corpus.close()
+
+    def test_shared_get_line_does_not_move_cursor(self):
+        import mmap
+        from bm25s.utils.corpus import get_line
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corpus.jsonl"
+            first = b'{"id": 0}\n'
+            second = b'{"id": 1}\n'
+            path.write_bytes(first + second)
+            with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as mapping:
+                mapping.seek(1)
+                line = get_line(path, 1, [0, len(first)], file_obj=file, mmap_obj=mapping)
+                self.assertEqual(line, second.decode())
+                self.assertEqual(mapping.tell(), 1)
+                with self.assertRaisesRegex(ValueError, "^seek out of range$"):
+                    get_line(path, 0, [-1], file_obj=file, mmap_obj=mapping)
 
     def test_concurrent_getitem_returns_requested_document(self):
         """Shared-mmap reads must not race on the cursor (issue #203)."""
@@ -106,3 +123,7 @@ class TestJsonlCorpusConcurrentReads(unittest.TestCase):
             finally:
                 sys.setswitchinterval(interval)
                 corpus.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
