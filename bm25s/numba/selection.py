@@ -118,6 +118,12 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
             order[i] = n - 1 - ascending[n - 1 - (i - finite)]
         return array[order], order
 
+    return _numba_partial_top_k(array, k, sorted)
+
+
+@njit(nogil=True)
+def _numba_partial_top_k(array: np.ndarray, k: int, sorted: bool):
+    n = len(array)
     values = np.zeros(k, dtype=array.dtype)  # aka scores
     indices = np.zeros(k, dtype=np.int32)
     for i in range(k):
@@ -133,35 +139,23 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
             indices[0] = i
             sift_up(values, indices, 0, k)
         i += 1
+    root = values[0]
     for i in range(i, n):
         value = array[i]
-        if value > values[0]:
+        if value > root:
             values[0] = value
             indices[0] = i
             sift_up(values, indices, 0, k)
+            root = values[0]
 
     if sorted:
-        ascending = np.argsort(values)
-        finite = k
-        while finite and np.isnan(values[ascending[finite - 1]]):
-            finite -= 1
-        order = np.empty(k, dtype=np.int64)
-        order[:finite] = ascending[:finite][::-1]
-        order[finite:] = ascending[finite:]
-        # Continuous scores need only one sort. For actual ties, sort just
-        # that group by document index without transforming the scores.
-        start = 0
-        while start < k:
-            end = start + 1
-            score = values[order[start]]
-            while end < k and (start >= finite or values[order[end]] == score):
-                end += 1
-            if end - start > 1:
-                group = order[start:end]
-                order[start:end] = group[np.argsort(indices[group])]
-            start = end
-        indices = indices[order]
-        values = values[order]
+        ordered_values = np.empty_like(values)
+        ordered_indices = np.empty_like(indices)
+        # The heap root is the worst remaining entry, including for ties.
+        # Fill from the end to rank by score without a second sorting kernel.
+        for pos in range(k - 1, -1, -1):
+            ordered_values[pos], ordered_indices[pos] = heap_pop(values, indices, pos + 1)
+        return ordered_values, ordered_indices
 
     return values, indices
 
@@ -179,16 +173,9 @@ def topk(query_scores, k, backend="numba", sorted=True):
     elif backend == "numba":
         if k < 0:
             raise ValueError(f"k must be a non-negative integer, but got {k}.")
-        uns_scores, uns_indices = _numba_sorted_top_k(query_scores, k, sorted)
-        if sorted:
-            # already sorted inside _numba_sorted_top_k
-            query_inds = uns_indices
-            query_scores = uns_scores
-        else:
-            query_inds = uns_indices
-            query_scores = uns_scores
-
-        return query_scores, query_inds
+        if 0 < k < len(query_scores):
+            return _numba_partial_top_k(query_scores, k, sorted)
+        return _numba_sorted_top_k(query_scores, k, sorted)
 
     else:
         raise ValueError("Invalid backend. Only 'numba' is supported.")

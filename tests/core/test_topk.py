@@ -36,6 +36,13 @@ class TestTopKSingleQuery(unittest.TestCase):
                     np.testing.assert_array_equal(indices, expected[:k])
                     np.testing.assert_array_equal(values, scores[expected[:k]])
 
+    def test_rejects_non_integer_k_before_clamping(self):
+        for k in (1.5, np.float64(2), np.inf):
+            with self.subTest(k=k), self.assertRaises(TypeError):
+                topk(np.array([1.0]), k, backend="numpy")
+        _, indices = topk(np.array([1.0]), np.int64(1), backend="numpy")
+        np.testing.assert_array_equal(indices, [0])
+
     def test_array_like_scores_without_jax(self):
         from unittest.mock import patch
 

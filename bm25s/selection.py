@@ -1,3 +1,5 @@
+from operator import index
+
 import numpy as np
 
 try:
@@ -14,7 +16,7 @@ else:
 def _topk_numpy(query_scores, k, sorted):
     query_scores = np.asarray(query_scores)
     n = len(query_scores)
-    k = min(k, n)
+    k = min(int(k) if isinstance(k, np.bool_) else index(k), n)
     if k == 0:
         return query_scores[:0], np.empty(0, dtype=np.intp)
     if k == n:
@@ -50,6 +52,10 @@ def _topk_numpy(query_scores, k, sorted):
         # cannot safely be ordered that way.
         if has_nan:
             order = np.lexsort((-selected, scores, ~np.isnan(scores)))[::-1][:k]
+        elif k == n:
+            # Full selection already has ascending indices. Stable sorting
+            # from the end preserves the index order after reversing.
+            order = n - 1 - np.argsort(scores[::-1], kind="stable")[::-1]
         else:
             order = np.lexsort((-selected, scores))[::-1]
         selected = selected[order]
