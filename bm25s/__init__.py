@@ -140,11 +140,20 @@ def _is_tuple_of_list_of_tokens(obj):
     return True
 
 
-def _resolve_array_path(path: Path) -> Path:
-    """Accept exact filenames and the .npy suffix appended by np.save."""
-    if not path.name.endswith(".npy") and not path.exists():
-        return path.with_name(path.name + ".npy")
-    return path
+def _load_array(save_dir: Path, name, *, allow_pickle, mmap_mode=None):
+    """Prefer the requested file and only fall back to an existing np.save output."""
+    path = save_dir / name
+    try:
+        return np.load(path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
+    except FileNotFoundError:
+        # A blank name denotes the directory itself, not a sibling named <dir>.npy.
+        if path == save_dir or path.name.endswith(".npy") or path.name in ("", ".."):
+            raise
+        fallback = os.fspath(path) + ".npy"
+        # os.path.isfile also handles names that exceed NAME_MAX after appending .npy.
+        if not os.path.isfile(fallback):
+            raise
+    return np.load(fallback, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
 
 
 class BM25:
@@ -1143,14 +1152,10 @@ class BM25:
         """
         save_dir = Path(save_dir)
 
-        data_path = _resolve_array_path(save_dir / data_name)
-        indices_path = _resolve_array_path(save_dir / indices_name)
-        indptr_path = _resolve_array_path(save_dir / indptr_name)
-
         mmap_mode = "r" if mmap else None
-        data = np.load(data_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
-        indices = np.load(indices_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
-        indptr = np.load(indptr_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
+        data = _load_array(save_dir, data_name, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
+        indices = _load_array(save_dir, indices_name, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
+        indptr = _load_array(save_dir, indptr_name, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
 
         scores = {}
         scores["data"] = data
@@ -1315,13 +1320,14 @@ class BM25:
         # if the method is one of BM25L or BM25+, we need to load the non-occurrence array
         # if it does not exist, we raise an error
         if bm25_obj.method in bm25_obj.methods_requiring_nonoccurrence:
-            nnm_path = _resolve_array_path(save_dir / nnoc_name)
-            if nnm_path.exists():
-                bm25_obj.nonoccurrence_array = np.load(
-                    nnm_path, allow_pickle=allow_pickle
+            try:
+                bm25_obj.nonoccurrence_array = _load_array(
+                    save_dir, nnoc_name, allow_pickle=allow_pickle
                 )
-            else:
-                raise FileNotFoundError(f"Non-occurrence array not found at {nnm_path}")
+            except FileNotFoundError as exc:
+                raise FileNotFoundError(
+                    f"Non-occurrence array not found at {save_dir / nnoc_name}"
+                ) from exc
         else:
             bm25_obj.nonoccurrence_array = None
 

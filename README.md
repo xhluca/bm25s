@@ -159,6 +159,11 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
+For custom array names (`data_name`, `indices_name`, `indptr_name`, and `nnoc_name`),
+use the same names when saving and loading. For example, `data_name="scores"`
+writes `scores.npy` with NumPy. Loading tries `scores` first, then `scores.npy`
+if the exact file is missing. Names ending in `.npy` are used as given.
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass
