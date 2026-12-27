@@ -6,6 +6,7 @@ import os
 import logging
 from pathlib import Path
 import json
+from collections.abc import Iterator
 from typing import Any, Tuple, Dict, Iterable, List, NamedTuple, Union
 
 import numpy as np
@@ -445,8 +446,8 @@ class BM25:
         You can override this function if you want to build the index in a different way.
         One-shot inputs are consumed once before building the vocabulary and index.
         """
-        if type(corpus_tokens) not in (list, tuple):
-            corpus_tokens = list(corpus_tokens)
+        if isinstance(corpus_tokens, Iterator):
+            corpus_tokens = [document for document in corpus_tokens]
 
         unique_tokens = get_unique_tokens(
             corpus_tokens,
@@ -521,14 +522,10 @@ class BM25:
         One-shot document iterators are consumed once. Pass a fresh iterator
         to index the same documents again.
         """
-        if (
-            isinstance(corpus, Iterable)
-            and type(corpus) not in (list, tuple)
-            and not (isinstance(corpus, tuple) and len(corpus) == 2)
-            and not (hasattr(corpus, "ids") and hasattr(corpus, "vocab"))
-        ):
-            corpus = list(corpus)
         inferred_corpus_obj = self._infer_corpus_object(corpus)
+        if inferred_corpus_obj == "tokens" and isinstance(corpus, Iterator):
+            corpus = [document for document in corpus]
+            inferred_corpus_obj = self._infer_corpus_object(corpus)
 
         if inferred_corpus_obj == "tokens":
             logger.debug(msg="Building index from tokens")

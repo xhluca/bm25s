@@ -470,6 +470,49 @@ class TestBM25LoadingSaving(unittest.TestCase):
         np.testing.assert_array_equal(iter_results.documents, list_results.documents)
 
 
+    def test_index_preserves_reiterable_corpus_routing(self):
+        class Reiterable:
+            def __iter__(self):
+                return iter([[1], [2, 1], []])
+
+        model = BM25()
+        model.index(Reiterable(), show_progress=False)
+        self.assertIn("", model.vocab_dict)
+        self.assertEqual(model.scores["num_docs"], 3)
+
+    def test_one_shot_iterator_does_not_need_a_length_hint(self):
+        class Docs:
+            def __init__(self):
+                self.iterator = iter([["quartz"], ["feldspar"]])
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self.iterator)
+
+            def __len__(self):
+                raise AssertionError("length hint should not run")
+
+        model = BM25()
+        scores, _ = model.build_index_from_tokens(Docs(), show_progress=False)
+        self.assertEqual(scores["num_docs"], 2)
+        model.index(Docs(), show_progress=False)
+        self.assertEqual(model.scores["num_docs"], 2)
+
+    def test_index_checks_explicit_tuple_length_once(self):
+        class ExplicitCorpus(tuple):
+            length_checks = 0
+
+            def __len__(self):
+                self.length_checks += 1
+                return super().__len__()
+
+        corpus = ExplicitCorpus(([[0], [0]], {"quartz": 0}))
+        model = BM25()
+        model.index(corpus, show_progress=False)
+        self.assertEqual(corpus.length_checks, 1)
+
     def test_index_one_shot_id_iterable_matches_list(self):
         docs = [[1], [2, 1], []]
         expected = BM25()
