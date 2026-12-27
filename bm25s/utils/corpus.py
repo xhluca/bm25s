@@ -2,7 +2,7 @@ import logging
 import mmap
 import os
 from inspect import getattr_static
-from types import WrapperDescriptorType
+from types import GetSetDescriptorType, WrapperDescriptorType
 
 import numpy as np
 
@@ -31,6 +31,9 @@ def _is_plain_record(value):
     """Check for array and sequence hooks without invoking descriptors."""
     kind = type(value)
     if type(kind) is not type or issubclass(kind, (int, float, complex, str, bytes)):
+        return False
+    # getattr_static cannot see instance hooks behind a shadowed __dict__.
+    if type(getattr_static(kind, "__dict__")) is not GetSetDescriptorType:
         return False
     if type(getattr_static(value, "__getattribute__")) is not WrapperDescriptorType:
         return False

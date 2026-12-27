@@ -111,12 +111,17 @@ class TestStructuredCorpus(unittest.TestCase):
         class Record:
             pass
 
-        record = Record()
-        record.__array__ = Document.__array__
-        for entry in (Document(), record):
+        class HiddenRecord:
+            @property
+            def __dict__(self):
+                raise AssertionError("unexpected attribute lookup")
+
+        record, hidden = Record(), HiddenRecord()
+        record.__array__ = hidden.__array__ = Document.__array__
+        for entry in (Document(), record, hidden):
             with self.subTest(entry=entry), self.assertRaises(ValueError):
                 self.retriever.retrieve(
-                    self.queries, corpus=[[entry], [1, 2], []], k=1,
+                    self.queries, corpus=[[entry], [2], []], k=1,
                     backend_selection=self.backend, show_progress=False,
                 )
 
