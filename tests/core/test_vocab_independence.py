@@ -30,6 +30,25 @@ class TestVocabIndependence(unittest.TestCase):
                 self.assertTrue(np.all(expected > 0))
                 np.testing.assert_array_equal(model.get_scores(["QUARTZ"]), expected)
 
+    def test_index_snapshots_ordered_dict_vocabulary(self):
+        from collections import OrderedDict
+
+        vocabulary = OrderedDict(quartz=0)
+        model = bm25s.BM25()
+        model.index(([[0], [0]], vocabulary), show_progress=False)
+        vocabulary["feldspar"] = 0
+        self.assertIsInstance(model.vocab_dict, OrderedDict)
+        self.assertNotIn("feldspar", model.vocab_dict)
+
+    def test_index_accepts_vocabulary_without_shallow_copy(self):
+        class FrozenVocabulary(dict):
+            def __copy__(self):
+                raise TypeError("copy is unsupported")
+
+        model = bm25s.BM25()
+        model.index(([[0], [0]], FrozenVocabulary(quartz=0)), create_empty_token=False, show_progress=False)
+        self.assertTrue(np.all(model.get_scores(["quartz"]) > 0))
+
     def test_index_snapshots_plain_tuple_vocabulary(self):
         vocabulary = {"quartz": 0}
         model = bm25s.BM25()

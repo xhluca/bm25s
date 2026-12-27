@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
+from copy import copy
 from functools import partial
 
 import os
@@ -96,6 +97,20 @@ def get_unique_tokens(
     ):
         unique_tokens.update(doc_tokens)
     return unique_tokens
+
+
+def _snapshot_vocabulary(vocabulary):
+    if type(vocabulary) is dict:
+        return vocabulary.copy()
+    if isinstance(vocabulary, dict):
+        try:
+            snapshot = copy(vocabulary)
+        except Exception:
+            # Keep the mapping's existing behavior if its copy hook fails.
+            return vocabulary
+        if type(snapshot) is type(vocabulary):
+            return snapshot
+    return vocabulary
 
 
 def is_list_of_list_of_type(obj, type_=int):
@@ -514,7 +529,8 @@ class BM25:
         leave_progress : bool
             If True, the progress bars will remain after the function completes.
 
-        Plain dictionary vocabularies are copied when indexing. A late empty token
+        Dictionary vocabularies are shallow-copied when supported by their type.
+        Other mappings are used as supplied. A late empty token
         gets a zero-score column when its ID immediately follows the existing
         columns. Sparse IDs do not expand the score arrays.
         """
@@ -529,14 +545,11 @@ class BM25:
             if inferred_corpus_obj == "tuple":
                 logger.debug(msg="Building index from IDs")
                 corpus_token_ids, vocab_dict = corpus
-                if type(vocab_dict) is dict:
-                    vocab_dict = vocab_dict.copy()
+                vocab_dict = _snapshot_vocabulary(vocab_dict)
             elif inferred_corpus_obj == "object":
                 logger.debug(msg="Building index from IDs objects")
                 corpus_token_ids = corpus.ids
-                vocab_dict = corpus.vocab
-                if type(vocab_dict) is dict:
-                    vocab_dict = vocab_dict.copy()
+                vocab_dict = _snapshot_vocabulary(corpus.vocab)
             elif inferred_corpus_obj == "token_ids":
                 # we need to create a vocab_dict from the unique token IDs
                 logger.debug(msg="Building index from token IDs")
