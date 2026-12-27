@@ -25,17 +25,47 @@ except ImportError:
 from . import json_functions
 
 
+def _is_ragged_corpus_error(error, results):
+    """Recognize NumPy shape errors without retrying any conversion hooks."""
+    # A Python hook may raise the same error and even mutate its container.
+    if type(error) is not ValueError or error.__traceback__.tb_next is not None:
+        return False
+    if not str(error).startswith("setting an array element with a sequence."):
+        return False
+
+    # Native hooks may leave no Python frame. Only accept plain data, using
+    # exact types so subclasses cannot override conversion or iteration.
+    plain = (
+        str, bytes, int, float, complex, bool, dict, type(None), object,
+        np.ndarray, *np.sctypeDict.values(),
+    )
+    seen = set()
+    pending = [results]
+    while pending:
+        for value in pending.pop():
+            kind = type(value)
+            if kind is list or kind is tuple:
+                if id(value) not in seen:
+                    seen.add(id(value))
+                    pending.append(value)
+            elif not any(kind is t for t in plain):
+                return False
+    return True
+
+
 def _reshape_corpus_results(results, shape):
     """Reshape matches without splitting a document across result cells.
 
     Keep NumPy's inferred dtype for a one-dimensional result. If the entries
-    are ragged or NumPy would add axes, store each original object in a
+    are ragged plain data or NumPy would add axes, store each original object in a
     single cell of an object array before restoring the requested shape.
+    Propagate conversion errors from application objects, even in nested entries.
     """
     try:
         array = np.array(results)
-    except ValueError:
-        # Ragged entries cannot be converted to a regular NumPy array.
+    except ValueError as error:
+        if not _is_ragged_corpus_error(error, results):
+            raise
         array = None
 
     if array is None or array.ndim != 1:

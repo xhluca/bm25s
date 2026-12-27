@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -18,10 +19,18 @@ class TestStructuredCorpus(unittest.TestCase):
         self.queries = [["cat"], ["dog"]]
 
     def test_sequence_entries_remain_whole_documents(self):
+        cycle = []
+        cycle.append(cycle)
+        deep = [1]
+        for _ in range(1100):
+            deep = [deep]
         corpora = [
             [["cat", 1], ["dog", 2], ["bird", 3]],
             [("cat", 1), ("dog", 2), ("bird", 3)],
             [[1], [2, 3], []],
+            [[np.int32(1)], [np.int32(2), None], []],
+            [cycle, deep, []],
+            [np.array([1]), np.array([2, 3]), np.array([])],
             [[], [], []],
             [[[1]], [[2]], [[3]]],
             [np.array([1, 2]), np.array([3, 4]), np.array([5, 6])],
@@ -38,11 +47,78 @@ class TestStructuredCorpus(unittest.TestCase):
                 self.assertIs(result.documents[0, 0], corpus[0])
                 self.assertIs(result.documents[1, 0], corpus[1])
 
+    def test_entry_conversion_errors_propagate(self):
+        class ArrayBroken:
+            def __array__(self, *args, **kwargs):
+                raise ValueError("sentinel-array")
+
+        class IntBroken(int):
+            def __int__(self):
+                raise ValueError("sentinel-int")
+
+        class DynamicBroken:
+            def __getattr__(self, name):
+                if name == "__array__":
+                    raise ValueError("sentinel-dynamic")
+                raise AttributeError(name)
+
+        for entry, message in (
+            (ArrayBroken(), "sentinel-array"),
+            ([(ArrayBroken(),)], "sentinel-array"),
+            (IntBroken(1), "sentinel-int"),
+            (DynamicBroken(), "sentinel-dynamic"),
+        ):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, message):
+                self.retriever.retrieve(
+                    self.queries, corpus=[entry] * 3, k=1,
+                    backend_selection=self.backend, show_progress=False,
+                )
+
+    def test_conversion_hook_can_raise_its_own_shape_error(self):
+        with self.assertRaises(ValueError) as failure:
+            np.array([[1], [2, 3]], dtype=int)
+
+        class Document:
+            calls = 0
+
+            def __array__(self, *args, **kwargs):
+                self.calls += 1
+                entry.clear()
+                raise failure.exception
+
+        doc = Document()
+        entry = [doc]
+        with self.assertRaises(ValueError) as raised:
+            self.retriever.retrieve(
+                self.queries, corpus=[entry, [1, 2], []], k=1,
+                backend_selection=self.backend, show_progress=False,
+            )
+        self.assertIs(raised.exception, failure.exception)
+        self.assertEqual(doc.calls, 1)
+
+    def test_nested_numpy_conversion_errors_propagate(self):
+        class Document:
+            __array__ = partial(np.array, [[1], [2, 3]], dtype=int)
+
+        with self.assertRaises(ValueError):
+            self.retriever.retrieve(
+                self.queries, corpus=[[Document()], [1, 2], []], k=1,
+                backend_selection=self.backend, show_progress=False,
+            )
+
+    def test_nested_decoding_errors_propagate(self):
+        with self.assertRaises(UnicodeDecodeError):
+            self.retriever.retrieve(
+                self.queries, corpus=[[b"\xff"], ["dog"], []], k=1,
+                backend_selection=self.backend, show_progress=False,
+            )
+
     def test_scalar_entries_keep_numpy_dtype_inference(self):
         for corpus in (
             [1.5, 2.5, 3.5],
             [10, 20, 30],
             ["cat", "dog", "bird"],
+            [1, "dog", 3.5],
             [np.array(1.5), np.array(2.5), np.array(3.5)],
         ):
             with self.subTest(corpus=corpus):
