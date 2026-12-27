@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bm25s.utils.beir import load_corpus, load_qrels, load_queries
+from bm25s.utils.beir import load_corpus, load_jsonl, load_qrels, load_queries
 
 
 class TestBeirJsonlLoaders(unittest.TestCase):
@@ -12,6 +12,55 @@ class TestBeirJsonlLoaders(unittest.TestCase):
         self.addCleanup(tmpdir.cleanup)
         self.dataset = Path(tmpdir.name) / "toy"
         self.dataset.mkdir()
+
+    def load_records(self, data, **kwargs):
+        (self.dataset / "records.jsonl").write_text(data, encoding="utf-8")
+        return load_jsonl(
+            "toy",
+            "records.jsonl",
+            save_dir=self.dataset.parent,
+            show_progress=False,
+            **kwargs,
+        )
+
+    def test_load_jsonl_only_removes_requested_fields(self):
+        data = (
+            '{"_id":"q1","text":"rain","metadata":{"source":"test"}}\n'
+            '{"_id":"q2","text":"sun"}\n'
+        )
+        self.assertEqual(
+            self.load_records(data),
+            {"q1": {"text": "rain", "metadata": {"source": "test"}}, "q2": {"text": "sun"}},
+        )
+        self.assertEqual(
+            self.load_records(data, remove=["metadata"]),
+            {"q1": {"text": "rain"}, "q2": {"text": "sun"}},
+        )
+        self.assertEqual(
+            self.load_records(data, remove=["text"]),
+            {"q1": {"metadata": {"source": "test"}}, "q2": {}},
+        )
+
+    def test_load_jsonl_requires_other_removal_keys(self):
+        with self.assertRaises(KeyError) as error:
+            self.load_records('{"_id":"q1"}\n', remove=["metadata", "text"])
+        self.assertEqual(error.exception.args, ("text",))
+
+        with self.assertRaises(KeyError) as error:
+            self.load_records('{"text":"rain"}\n', remove=["_id"], return_dict=False)
+        self.assertEqual(error.exception.args, ("_id",))
+
+    def test_load_jsonl_removes_list_items_by_index(self):
+        self.assertEqual(
+            self.load_records("[1,2]\n", remove=[0], return_dict=False), [[2]]
+        )
+        with self.assertRaises(IndexError):
+            self.load_records("[1,2]\n", remove=[2], return_dict=False)
+
+    def test_load_jsonl_rejects_metadata_removal_from_non_dicts(self):
+        for record in ("[1,2]", '"text"', "1", "null"):
+            with self.subTest(record=record), self.assertRaises(TypeError):
+                self.load_records(record, remove=["metadata"], return_dict=False)
 
     def test_load_corpus_with_optional_metadata(self):
         (self.dataset / "corpus.jsonl").write_text(

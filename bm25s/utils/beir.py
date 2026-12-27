@@ -240,6 +240,12 @@ def load_jsonl(
     force_title=False,
     remove=None,
 ):
+    """Load JSONL records, keyed by `_id` by default.
+
+    Metadata is kept unless listed in `remove`. For dictionaries, a missing
+    `metadata` key is ignored during removal. Any other missing removal key
+    raises `KeyError`. For other records, removal follows `del record[key]`.
+    """
     dataset_path = Path(save_dir) / dataset
     corpus_path = dataset_path / fname
 
@@ -263,7 +269,11 @@ def load_jsonl(
                 line["title"] = line.get("title")
             if remove is not None:
                 for key in remove:
-                    line.pop(key, None)
+                    try:
+                        del line[key]
+                    except KeyError:
+                        if key != "metadata" or not isinstance(line, dict):
+                            raise
             corpus.append(line)
             # update the progress bar wrt the number of bytes read
 
@@ -274,6 +284,7 @@ def load_jsonl(
 
 
 def load_corpus(dataset, save_dir="./datasets", show_progress=True, leave_progress=False, return_dict=True):
+    """Load corpus records, discarding optional metadata and setting missing titles to None."""
     return load_jsonl(
         dataset=dataset,
         save_dir=save_dir,
@@ -287,6 +298,7 @@ def load_corpus(dataset, save_dir="./datasets", show_progress=True, leave_progre
 
 
 def load_queries(dataset, save_dir="./datasets", show_progress=True, leave_progress=False, return_dict=True):
+    """Load query records and discard metadata when present."""
     return load_jsonl(
         dataset=dataset,
         save_dir=save_dir,
