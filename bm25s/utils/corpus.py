@@ -2,7 +2,7 @@ import logging
 import mmap
 import os
 from inspect import getattr_static
-from types import GetSetDescriptorType, WrapperDescriptorType
+from types import GetSetDescriptorType, MemberDescriptorType, WrapperDescriptorType
 
 import numpy as np
 
@@ -33,7 +33,13 @@ def _is_plain_record(value):
     if type(kind) is not type or issubclass(kind, (int, float, complex, str, bytes)):
         return False
     # getattr_static cannot see instance hooks behind a shadowed __dict__.
-    if type(getattr_static(kind, "__dict__")) is not GetSetDescriptorType:
+    storage = getattr_static(kind, "__dict__")
+    if not (type(storage) is GetSetDescriptorType or type(storage) is MemberDescriptorType):
+        return False
+    if storage.__name__ != "__dict__":
+        return False
+    owner = storage.__objclass__
+    if owner is not type and not any(owner is base for base in kind.__mro__):
         return False
     if type(getattr_static(value, "__getattribute__")) is not WrapperDescriptorType:
         return False

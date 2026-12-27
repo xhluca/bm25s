@@ -4,6 +4,7 @@ import unittest
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -36,7 +37,7 @@ class TestStructuredCorpus(unittest.TestCase):
             [[{1}], [{2}, {3}], []],
             [[range(1)], [range(2), range(3)], []],
             [[bytearray(1), frozenset()], [memoryview(b"abc")], []],
-            [[Record()], [Decimal(2), Record()], []],
+            [[Record()], [Decimal(2), SimpleNamespace(id=3)], []],
             [cycle, deep, []],
             [np.array([1]), np.array([2, 3]), np.array([])],
             [[], [], []],
@@ -118,7 +119,8 @@ class TestStructuredCorpus(unittest.TestCase):
 
         record, hidden = Record(), HiddenRecord()
         record.__array__ = hidden.__array__ = Document.__array__
-        for entry in (Document(), record, hidden):
+        namespace = SimpleNamespace(__array__=Document.__array__)
+        for entry in (Document(), record, hidden, namespace):
             with self.subTest(entry=entry), self.assertRaises(ValueError):
                 self.retriever.retrieve(
                     self.queries, corpus=[[entry], [2], []], k=1,
