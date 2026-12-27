@@ -630,8 +630,6 @@ class BM25:
         if not isinstance(query_tokens_single, list):
             raise ValueError("The query_tokens must be a list of tokens.")
 
-        # Empty query (e.g. stopword-only) should return zero scores, consistent with
-        # retrieve and get_scores_from_ids.
         if len(query_tokens_single) == 0:
             return self.get_scores_from_ids([], weight_mask=weight_mask)
 

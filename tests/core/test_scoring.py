@@ -98,10 +98,6 @@ class TestScoringFunctions(unittest.TestCase):
         np.testing.assert_array_almost_equal(scores, expected)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestEmptyQueryScores(unittest.TestCase):
     def test_get_scores_empty_list_returns_zeros(self):
         """Empty token list (stopword-only query) must not crash and must match get_scores_from_ids."""
@@ -114,3 +110,7 @@ class TestEmptyQueryScores(unittest.TestCase):
         np.testing.assert_array_almost_equal(scores, expected)
         self.assertEqual(len(scores), 2)
         self.assertTrue(np.all(scores == 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
