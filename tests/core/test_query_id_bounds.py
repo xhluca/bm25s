@@ -11,7 +11,9 @@ class TestQueryIdBounds(unittest.TestCase):
 
     def test_direct_scoring_rejects_negative_ids(self):
         for score in (self.model.get_scores, self.model.get_scores_from_ids):
-            for query in ([-1], [-2], [-100], [0, -2]):
+            for query in (
+                [-1], [-2], [-100], [0, -2], [0, np.int64(-2)], [0] * 16 + [-2]
+            ):
                 with self.subTest(method=score.__name__, query=query):
                     with self.assertRaisesRegex(ValueError, "non-negative"):
                         score(query)
@@ -24,6 +26,20 @@ class TestQueryIdBounds(unittest.TestCase):
                     self.model.get_scores_from_ids(query)
         with self.assertRaisesRegex(ValueError, "non-negative"):
             self.model.get_scores_from_ids(np.array([-2**32], dtype=np.int64))
+
+    def test_short_sequences_validate_the_original_integers(self):
+        # Converting this pair to a NumPy array can round the larger ID to 2**64.
+        wide_id = 2**64 - 1
+        for score, sequence in (
+            (self.model.get_scores, list),
+            (self.model.get_scores_from_ids, list),
+            (self.model.get_scores_from_ids, tuple),
+        ):
+            with self.subTest(method=score.__name__, sequence=sequence):
+                with self.assertRaisesRegex(ValueError, str(wide_id)):
+                    score(sequence([0, wide_id]))
+                with self.assertRaisesRegex(ValueError, "non-negative"):
+                    score(sequence([0] * 15 + [-(2**32)]))
 
     def test_existing_upper_bound_is_still_rejected(self):
         first_invalid = len(self.model.scores["indptr"]) - 1

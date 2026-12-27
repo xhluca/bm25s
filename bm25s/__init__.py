@@ -599,13 +599,29 @@ class BM25:
 
         dtype = np.dtype(self.dtype)
         int_dtype = np.dtype(self.int_dtype)
-        query_tokens_ids: np.ndarray = np.asarray(query_tokens_ids)
 
-        if query_tokens_ids.min(initial=0) < 0:
+        # Short integer queries can skip dtype inference and both NumPy reductions.
+        short_ids = type(query_tokens_ids) in (list, tuple) and len(query_tokens_ids) <= 16
+        if short_ids:
+            min_token_id = max_token_id = 0
+            for token_id in query_tokens_ids:
+                if type(token_id) is not int:
+                    short_ids = False
+                    break
+                if token_id < min_token_id:
+                    min_token_id = token_id
+                elif token_id > max_token_id:
+                    max_token_id = token_id
+
+        if not short_ids:
+            query_tokens_ids = np.asarray(query_tokens_ids)
+            min_token_id = query_tokens_ids.min(initial=0)
+            max_token_id = query_tokens_ids.max(initial=0)
+
+        if min_token_id < 0:
             raise ValueError("The query token IDs must be non-negative.")
 
-        max_token_id = int(query_tokens_ids.max(initial=0))
-
+        max_token_id = int(max_token_id)
         if max_token_id >= len(indptr) - 1:
             raise ValueError(
                 f"The maximum token ID in the query ({max_token_id}) is higher than the number of tokens in the index."
@@ -613,7 +629,10 @@ class BM25:
             )
 
         # Validate before narrowing, which can wrap out-of-range IDs to valid ones.
-        query_tokens_ids = query_tokens_ids.astype(int_dtype, copy=False)
+        if short_ids:
+            query_tokens_ids = np.asarray(query_tokens_ids, dtype=int_dtype)
+        else:
+            query_tokens_ids = query_tokens_ids.astype(int_dtype, copy=False)
 
         scores = self._compute_relevance_from_scores(
             data=data,
