@@ -301,7 +301,7 @@ class Tokenizer:
             an empty list. If True, the splitter will return a list with a single empty string.
         """
         stopwords_set = set(self.stopwords) if self.stopwords is not None else None
-        using_stopwords = stopwords_set is not None
+        using_stopwords = bool(stopwords_set)
         using_stemmer = self.stemmer is not None
             
         if allow_empty is True and update_vocab is True and "" not in self.word_to_id:
