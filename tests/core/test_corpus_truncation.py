@@ -1,6 +1,8 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import bm25s
 from bm25s.utils.corpus import JsonlCorpus, change_extension, load_mmindex
@@ -94,6 +96,70 @@ class TestPopulatedCorpus(unittest.TestCase):
                 self.assertFalse(path.with_suffix(".mmindex.json").exists())
             finally:
                 corpus.close()
+
+
+class TestIndexRefresh(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "data.jsonl"
+        self.path.touch()
+        self.index = self.path.with_suffix(".mmindex.json")
+        self.corpus = JsonlCorpus(self.path, show_progress=False, verbosity=0)
+        self.addCleanup(self.corpus.close)
+        self.corpus.close()
+        self.path.write_text('{"id":1}\n', encoding="utf-8")
+
+    def test_old_instances_without_save_index_rebuild_in_memory(self):
+        del self.corpus.save_index
+        self.corpus.load()
+        self.assertEqual(self.corpus[0], {"id": 1})
+        self.assertEqual(load_mmindex(self.path), [])
+
+    def test_only_an_empty_list_is_rebuilt(self):
+        for value in (None, False, 0, "", {}):
+            with self.subTest(value=value):
+                self.corpus.mmindex = value
+                self.corpus.load()
+                self.assertIs(self.corpus.mmindex, value)
+                self.assertEqual(load_mmindex(self.path), [])
+
+    def test_failed_refresh_leaves_the_old_index_and_can_be_retried(self):
+        for target in ("mmap.mmap", "json_functions.dumps", "os.replace"):
+            with self.subTest(target=target):
+                with patch("bm25s.utils.corpus." + target, side_effect=OSError("failure")):
+                    with self.assertRaises(OSError):
+                        self.corpus.load()
+                self.assertEqual(self.corpus.mmindex, [])
+                self.assertEqual(load_mmindex(self.path), [])
+                self.assertIsNone(self.corpus.file_obj)
+                self.assertIsNone(self.corpus.mmap_obj)
+                self.assertEqual(set(self.path.parent.iterdir()), {self.path, self.index})
+        self.corpus.load()
+        self.assertEqual(load_mmindex(self.path), [0])
+
+    @unittest.skipUnless(os.name == "posix" and os.geteuid() != 0, "requires Unix permissions")
+    def test_refresh_cannot_replace_a_read_only_index(self):
+        self.index.chmod(0o444)
+        with self.assertRaises(PermissionError):
+            self.corpus.load()
+        self.assertEqual(load_mmindex(self.path), [])
+        self.corpus.save_index = False
+        self.corpus.load()
+        self.assertEqual(self.corpus[0], {"id": 1})
+        self.assertEqual(load_mmindex(self.path), [])
+
+    def test_readers_see_the_previous_index_until_the_new_one_is_ready(self):
+        def serialize(offsets):
+            self.assertEqual(load_mmindex(self.path), [])
+            return "[0]"
+
+        self.index.chmod(0o640)
+        original_mode = self.index.stat().st_mode
+        with patch("bm25s.utils.corpus.json_functions.dumps", side_effect=serialize):
+            self.corpus.load()
+        self.assertEqual(load_mmindex(self.path), [0])
+        self.assertEqual(self.index.stat().st_mode, original_mode)
 
 
 if __name__ == "__main__":

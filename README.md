@@ -197,6 +197,12 @@ dictionaries, lists, or tuples that can be serialized to JSON. String entries
 are written to `corpus.jsonl` as `{"id": i, "text": doc}`; dictionaries, lists,
 and tuples are written as provided.
 
+If a `JsonlCorpus` was indexed while empty, reopening it after adding records
+rebuilds the line offsets. By default, this replaces the saved `.mmindex.json`
+and requires write access to the index and its directory. On read-only storage,
+pass `save_index=False` to rebuild in memory without a `PermissionError`.
+Changes to an already populated corpus are not detected.
+
 For an example that shows how to quickly index a 2M-documents corpus (Natural Questions), check out [`examples/index_nq.py`](examples/index_nq.py).
 
 ## High Level API

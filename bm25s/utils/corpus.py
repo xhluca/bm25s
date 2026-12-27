@@ -1,6 +1,8 @@
 import logging
 import mmap
 import os
+import stat
+import tempfile
 
 import numpy as np
 
@@ -62,6 +64,31 @@ def save_mmindex(indexes, path, encoding="utf-8"):
     index_file = change_extension(path, ".mmindex.json")
     with open(index_file, "w", encoding=encoding) as f:
         f.write(json_functions.dumps(indexes))
+
+
+def _replace_mmindex(indexes, path, encoding):
+    """Publish a refreshed index without exposing a truncated file to other readers."""
+    index_file = change_extension(path, ".mmindex.json")
+    try:
+        # Replacing a file only checks directory permissions. Require write access
+        # to the existing index too, and preserve its mode when replacing it.
+        with open(index_file, "r+b") as current:
+            mode = stat.S_IMODE(os.fstat(current.fileno()).st_mode)
+    except FileNotFoundError:
+        mode = None
+
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", encoding=encoding, dir=os.path.dirname(index_file), delete=False
+    )
+    try:
+        with tmp:
+            tmp.write(json_functions.dumps(indexes))
+        if mode is not None:
+            os.chmod(tmp.name, mode)
+        os.replace(tmp.name, index_file)
+    except BaseException:
+        os.unlink(tmp.name)
+        raise
 
 
 def load_mmindex(path, encoding="utf-8"):
@@ -223,28 +250,26 @@ class JsonlCorpus:
         """
         self.close()  # close any existing file and mmap objects
 
-        # An empty index is stale if the first records were added after indexing.
-        if not self.mmindex and os.path.getsize(self.path):
-            self.mmindex = find_newline_positions(
-                self.path, show_progress=False, encoding=self.encoding
-            )
-            if self.save_index:
-                save_mmindex(self.mmindex, self.path, encoding=self.encoding)
-
         self.file_obj = open(self.path, "r", encoding=self.encoding)
-        # mmap cannot map a zero-length file (ValueError: cannot mmap an empty file).
-        # A zero-byte .jsonl is valid only when its line index is empty too. A
-        # nonempty saved/in-memory index means the corpus was truncated after
-        # indexing; accepting it would report a stale nonzero length and fail
-        # only later on item access. Preserve the existing fail-fast behavior.
-        if os.fstat(self.file_obj.fileno()).st_size == 0:
-            if len(self.mmindex) != 0:
-                self.file_obj.close()
-                self.file_obj = None
-                raise ValueError("empty corpus file has a nonempty line index")
-            self.mmap_obj = None
-        else:
-            self.mmap_obj = mmap.mmap(self.file_obj.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            if os.fstat(self.file_obj.fileno()).st_size == 0:
+                # A nonempty index means the file was truncated after indexing.
+                if len(self.mmindex) != 0:
+                    raise ValueError("empty corpus file has a nonempty line index")
+                self.mmap_obj = None
+            else:
+                self.mmap_obj = mmap.mmap(self.file_obj.fileno(), 0, access=mmap.ACCESS_READ)
+                if isinstance(self.mmindex, list) and not self.mmindex:
+                    offsets = find_newline_positions(
+                        self.path, show_progress=False, encoding=self.encoding
+                    )
+                    # Objects saved before save_index was introduced stay memory-only.
+                    if getattr(self, "save_index", False):
+                        _replace_mmindex(offsets, self.path, self.encoding)
+                    self.mmindex = offsets
+        except BaseException:
+            self.close()
+            raise
         if self.verbosity >= 1:
             logger.info("Opened file and mmap objects")
     
