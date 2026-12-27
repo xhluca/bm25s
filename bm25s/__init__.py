@@ -1,6 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
+from contextlib import contextmanager
 from functools import partial
+from shutil import copymode
+from tempfile import TemporaryDirectory
 
 import os
 import logging
@@ -138,6 +141,23 @@ def _is_tuple_of_list_of_tokens(obj):
         return False
 
     return True
+
+
+@contextmanager
+def _save_path(path, mapped):
+    if not mapped or not path.exists():
+        yield path
+        return
+
+    if not os.access(path, os.W_OK):
+        raise PermissionError(f"Cannot write to {path}")
+
+    # Never truncate a file that may still be backing a live mapping.
+    with TemporaryDirectory(dir=path.parent) as directory:
+        pending = Path(directory) / path.name
+        yield pending
+        copymode(path, pending)
+        pending.replace(path)
 
 
 class BM25:
@@ -1014,14 +1034,17 @@ class BM25:
         save_dir = Path(save_dir)
         save_dir.mkdir(parents=True, exist_ok=True)
 
-        # Save the scores arrays
-        data_path = save_dir / data_name
-        indices_path = save_dir / indices_name
-        indptr_path = save_dir / indptr_name
-
-        np.save(data_path, self.scores["data"], allow_pickle=allow_pickle)
-        np.save(indices_path, self.scores["indices"], allow_pickle=allow_pickle)
-        np.save(indptr_path, self.scores["indptr"], allow_pickle=allow_pickle)
+        mapped = any(isinstance(array, np.memmap) for array in self.scores.values())
+        for name, key in (
+            (data_name, "data"),
+            (indices_name, "indices"),
+            (indptr_name, "indptr"),
+        ):
+            path = save_dir / name
+            if mapped and not str(path).endswith(".npy"):
+                path = Path(str(path) + ".npy")
+            with _save_path(path, mapped) as target:
+                np.save(target, self.scores[key], allow_pickle=allow_pickle)
 
         # save nonoccurrence array if it exists
         if self.nonoccurrence_array is not None:
@@ -1054,7 +1077,10 @@ class BM25:
         corpus = corpus if corpus is not None else self.corpus
 
         if corpus is not None:
-            with open(save_dir / corpus_name, "wt", encoding="utf-8") as f:
+            protect = mapped or isinstance(corpus, utils.corpus.JsonlCorpus)
+            with _save_path(save_dir / corpus_name, protect) as target, open(
+                target, "wt", encoding="utf-8"
+            ) as f:
                 # if it's not an iterable, we skip
                 if not isinstance(corpus, Iterable):
                     logger.warning(
