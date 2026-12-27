@@ -728,6 +728,12 @@ inputs such as pipes are read once using the system default encoding, with
 the same warning if it is not UTF-8. Convert legacy files to UTF-8 to keep
 IDs portable.
 
+Warnings point to the caller of `merge_cqa_dupstack`, `load_jsonl` or
+`load_qrels`. Python normally shows them for direct calls from `__main__`.
+Use `-W default::DeprecationWarning` to see them through wrappers such as
+`load_queries`. JSONL progress reports the line count for seekable files
+even when the display is disabled. Pipes have no line count.
+
 Queries use raw UTF-8 with orjson. Read JSONL by iterating over the file, since
 `str.splitlines()` also splits on Unicode separators U+2028 and U+2029 inside
 strings. The standard library uses ASCII escapes and can round-trip escaped

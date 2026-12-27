@@ -62,14 +62,19 @@ def _can_rewind(stream):
     return stream.seekable() and not stat.S_ISFIFO(os.fstat(stream.fileno()).st_mode)
 
 
-@contextmanager
 def _open_input(path):
-    """Validate and read the same file, consuming pipes only once."""
+    """Open UTF-8 directly when no locale fallback is needed."""
     encoding = locale.getpreferredencoding(False)
+    if codecs.lookup(encoding).name == "utf-8":
+        return open(path, encoding="utf-8")
+    return _open_input_with_fallback(path, encoding)
+
+
+@contextmanager
+def _open_input_with_fallback(path, encoding):
+    """Validate and read the same file, consuming pipes only once."""
     with open(path, "rb") as raw:
-        if codecs.lookup(encoding).name == "utf-8":
-            encoding = "utf-8"
-        elif _can_rewind(raw):
+        if _can_rewind(raw):
             # Choose one encoding before yielding any records. A UTF-8
             # character can span two chunks, including the final one.
             decoder = codecs.getincrementaldecoder("utf-8")()
@@ -87,7 +92,7 @@ def _open_input(path):
             warnings.warn(
                 f"Reading {path} using {encoding} is deprecated. Convert it to UTF-8.",
                 DeprecationWarning,
-                stacklevel=3,
+                stacklevel=4,  # Skip this helper, __enter__ and the loader.
             )
         with io.TextIOWrapper(raw, encoding=encoding) as stream:
             yield stream
@@ -97,7 +102,7 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
     """Merge missing CQADupStack outputs as UTF-8, leaving existing files intact.
 
     On non-UTF-8 systems, non-seekable inputs and files that fail UTF-8
-    validation use the locale encoding with a deprecation warning. Queries use
+    validation use the locale encoding and warn at the call site. Queries use
     raw UTF-8 with orjson and ASCII escapes with the standard library, which
     preserves escaped lone surrogates.
     """
@@ -144,9 +149,10 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
                         # add the corpus name to _id
                         line["_id"] = f"{corpus_name}_{line['_id']}"
                         # write back to file
-                        f.write(json_functions.dumps(
-                            line, ensure_ascii=not json_functions.ORJSON_AVAILABLE
-                        ))
+                        if json_functions.ORJSON_AVAILABLE:
+                            f.write(json_functions.dumps(line, ensure_ascii=False))
+                        else:
+                            f.write(json.dumps(line))
                         f.write("\n")
 
     # now, do the same for qrels/test.tsv
@@ -295,7 +301,9 @@ def load_jsonl(
     """Read UTF-8 JSONL.
 
     On non-UTF-8 systems, non-seekable inputs and files that fail UTF-8
-    validation use the locale encoding with a deprecation warning.
+    validation use the locale encoding and emit a DeprecationWarning at the
+    call site. Seekable files supply a line total even when progress is
+    disabled. Pipes are read once without a total.
     """
     dataset_path = Path(save_dir) / dataset
     corpus_path = dataset_path / fname
@@ -306,7 +314,7 @@ def load_jsonl(
     corpus = []
     with _open_input(corpus_path) as f:
         num_lines = None
-        if show_progress and _can_rewind(f):
+        if _can_rewind(f):
             num_lines = sum(1 for _ in f.buffer)
             f.seek(0)
         pbar = tqdm(
@@ -364,7 +372,8 @@ def load_qrels(
     """Read UTF-8 qrels TSV.
 
     On non-UTF-8 systems, non-seekable inputs and files that fail UTF-8
-    validation use the locale encoding with a deprecation warning.
+    validation use the locale encoding and emit a DeprecationWarning at the
+    call site.
     """
     if split not in ["train", "dev", "test"]:
         raise ValueError("split must be one of ['train', 'dev', 'test']")

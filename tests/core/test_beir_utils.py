@@ -86,11 +86,24 @@ class TestMergeCQADupStack(unittest.TestCase):
             )
             with self.assertWarns(DeprecationWarning):
                 self.assertIn("café", load_queries(subset, **options))
-            with self.assertWarns(DeprecationWarning):
+            with self.assertWarns(DeprecationWarning) as warning:
                 self.assertEqual(load_qrels(subset, **options), {"café": {"münchen": 1}})
+            self.assertEqual(Path(warning.filename), Path(__file__))
 
 
 class TestBeirInputStreams(unittest.TestCase):
+    def test_query_progress_keeps_file_total_when_disabled(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "queries.jsonl"
+            path.write_text(
+                '{"_id":"q1","metadata":{}}\n{"_id":"q2","metadata":{}}\n',
+                encoding="utf-8",
+            )
+            with mock.patch("bm25s.utils.beir.tqdm", side_effect=lambda f, **kw: f) as bar:
+                queries = load_queries(".", save_dir=tmpdir, show_progress=False)
+            self.assertEqual(list(queries), ["q1", "q2"])
+            self.assertEqual(bar.call_args.kwargs["total"], 2)
+
     @mock.patch("locale.getpreferredencoding", return_value="cp1252")
     def test_load_qrels_reads_the_file_it_validated(self, _encoding):
         with tempfile.TemporaryDirectory() as tmpdir:
