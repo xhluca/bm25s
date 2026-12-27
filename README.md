@@ -383,6 +383,11 @@ retriever.save("bm25s_very_big_index", corpus=corpus)
 retriever = bm25s.BM25.load("bm25s_very_big_index", mmap=True)
 ```
 
+With `load_corpus=True, mmap=True`, several threads can read the same loaded
+`JsonlCorpus`. Wait for pending reads before calling `close()` or `load()`.
+Keep the corpus file and its saved line index together. If the corpus file
+changes, rebuild the line index before using it again.
+
 For an example of how to use retrieve using the `mmap=True` mode, check out [`examples/retrieve_nq.py`](examples/retrieve_nq.py).
 
 

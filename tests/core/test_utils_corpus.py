@@ -59,6 +59,22 @@ class TestUtilsCorpus(unittest.TestCase):
         shutil.rmtree(self.tmpdirname)
 
 class TestJsonlCorpusConcurrentReads(unittest.TestCase):
+    def test_invalid_byte_offsets_raise_value_error(self):
+        from bm25s.utils.corpus import JsonlCorpus
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corpus.jsonl"
+            path.write_bytes(b'{"id": 0}\n{"id": 1}\n')
+            corpus = JsonlCorpus(path, show_progress=False, verbosity=0)
+            try:
+                for offset in (-len(b'{"id": 1}\n'), path.stat().st_size + 1):
+                    with self.subTest(offset=offset):
+                        corpus.mmindex[0] = offset
+                        with self.assertRaises(ValueError):
+                            corpus[0]
+            finally:
+                corpus.close()
+
     def test_concurrent_getitem_returns_requested_document(self):
         """Shared-mmap reads must not race on the cursor (issue #203)."""
         import sys

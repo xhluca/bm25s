@@ -1,6 +1,7 @@
 import logging
 import mmap
 import os
+from threading import Lock
 
 import numpy as np
 
@@ -80,12 +81,6 @@ def get_line(
     file_obj=None,
     mmap_obj=None,
 ) -> str:
-    """Return the ``index``-th line of a jsonl file via the newline index.
-
-    When ``mmap_obj`` is shared across threads (the common ``JsonlCorpus`` path),
-    the line is read with an absolute byte slice so the shared mmap cursor is
-    never moved. Creating a private mmap still uses ``seek`` + ``readline``.
-    """
     path = str(path)
     if file_obj is None:
         file_obj = open(path, "r", encoding=encoding)
@@ -99,20 +94,8 @@ def get_line(
     else:
         CLOSE_MMAP = False
 
-    start = mmindex[index]
-    # Shared mmap objects must not be seeked: concurrent readers race on the
-    # single cursor between seek and readline. Slice from the indexed offset
-    # to the next newline instead.
-    if CLOSE_MMAP:
-        mmap_obj.seek(start)
-        result = mmap_obj.readline().decode(encoding)
-    else:
-        end = mmap_obj.find(b"\n", start)
-        if end == -1:
-            end = len(mmap_obj)
-        else:
-            end += 1  # include the newline so decode matches readline()
-        result = mmap_obj[start:end].decode(encoding)
+    mmap_obj.seek(mmindex[index])
+    result = mmap_obj.readline().decode(encoding)
 
     if CLOSE_MMAP:
         mmap_obj.close()
@@ -128,6 +111,10 @@ class JsonlCorpus:
     A class to read a jsonl file line by line using mmap, allowing extremely fast
     access to any line in the file. For example, you could access the N-th line
     of a 10GB file in a fraction of a second, returning a dictionary.
+
+    A loaded corpus can be read concurrently. Finish pending reads before
+    loading or closing it. Its line index contains byte offsets in the
+    corresponding JSONL file; seeking outside that file raises ValueError.
 
     Example
     --------
@@ -168,6 +155,8 @@ class JsonlCorpus:
 
             self.mmindex = mmindex
 
+        self._read_lock = Lock()
+
         # Finally, open the file and mmap objects
         self.load()
 
@@ -182,15 +171,14 @@ class JsonlCorpus:
 
         # handle multiple indices
         if isinstance(index, int):
+            mmap_obj = self.mmap_obj
+            if mmap_obj is not None:
+                with self._read_lock:
+                    mmap_obj.seek(self.mmindex[index])
+                    line = mmap_obj.readline()
+                return json_functions.loads(line.decode(self.encoding))
             return json_functions.loads(
-                get_line(
-                    self.path,
-                    index,
-                    self.mmindex,
-                    encoding=self.encoding,
-                    file_obj=self.file_obj,
-                    mmap_obj=self.mmap_obj,
-                )
+                get_line(self.path, index, self.mmindex, encoding=self.encoding)
             )
 
         if isinstance(index, slice):
