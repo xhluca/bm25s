@@ -28,13 +28,13 @@ def _numba_unsorted_top_k_legacy(array: np.ndarray, k: int):
     return top_k_values, top_k_indices
 
 
-@njit(nogil=True)
+@njit(inline="always")
 def _worse(value, index, other_value, other_index):
-    if np.isnan(value):
-        return not np.isnan(other_value) or index > other_index
-    if np.isnan(other_value):
-        return False
-    return value < other_value or (value == other_value and index > other_index)
+    return (
+        value < other_value
+        or (value == other_value and index > other_index)
+        or (np.isnan(value) and (not np.isnan(other_value) or index > other_index))
+    )
 
 
 @njit(nogil=True)
@@ -102,29 +102,64 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
     if k == 0:
         return np.empty(0, dtype=array.dtype), np.empty(0, dtype=np.int32)
 
-    # Sorting the whole array avoids quadratic work when all results are requested.
-    if k == n and sorted:
-        order = np.argsort(-array, kind="mergesort")
-        return array[order], order.astype(np.int32)
+    if k == n:
+        if not sorted:
+            return array.copy(), np.arange(n, dtype=np.int32)
+        ascending = np.argsort(array[::-1], kind="mergesort")
+        # NaNs sort at the end of ascending order. Reverse the finite portion
+        # and the NaN portion separately so both keep ascending index ties.
+        finite = n
+        while finite and np.isnan(array[n - 1 - ascending[finite - 1]]):
+            finite -= 1
+        order = np.empty(n, dtype=np.int32)
+        for i in range(finite):
+            order[i] = n - 1 - ascending[finite - 1 - i]
+        for i in range(finite, n):
+            order[i] = n - 1 - ascending[n - 1 - (i - finite)]
+        return array[order], order
 
     values = np.zeros(k, dtype=array.dtype)  # aka scores
     indices = np.zeros(k, dtype=np.int32)
-    length = 0
+    for i in range(k):
+        heap_push(values, indices, array[i], i, i)
 
-    for i, value in enumerate(array):
-        if length < k:
-            heap_push(values, indices, value, i, length)
-            length += 1
-        else:
-            if _worse(values[0], indices[0], value, i):
-                values[0] = value
-                indices[0] = i
-                sift_up(values, indices, 0, length)
+    i = k
+    # A NaN at the root is displaced by any numeric candidate. Once the
+    # root is numeric, it stays numeric for the rest of this selection.
+    while i < n and np.isnan(values[0]):
+        value = array[i]
+        if not np.isnan(value):
+            values[0] = value
+            indices[0] = i
+            sift_up(values, indices, 0, k)
+        i += 1
+    for i in range(i, n):
+        value = array[i]
+        if value > values[0]:
+            values[0] = value
+            indices[0] = i
+            sift_up(values, indices, 0, k)
 
     if sorted:
-        # Stable score sorting after ordering indices resolves equal scores by index.
-        by_index = np.argsort(indices)
-        order = by_index[np.argsort(-values[by_index], kind="mergesort")]
+        ascending = np.argsort(values)
+        finite = k
+        while finite and np.isnan(values[ascending[finite - 1]]):
+            finite -= 1
+        order = np.empty(k, dtype=np.int64)
+        order[:finite] = ascending[:finite][::-1]
+        order[finite:] = ascending[finite:]
+        # Continuous scores need only one sort. For actual ties, sort just
+        # that group by document index without transforming the scores.
+        start = 0
+        while start < k:
+            end = start + 1
+            score = values[order[start]]
+            while end < k and (start >= finite or values[order[end]] == score):
+                end += 1
+            if end - start > 1:
+                group = order[start:end]
+                order[start:end] = group[np.argsort(indices[group])]
+            start = end
         indices = indices[order]
         values = values[order]
 
@@ -132,9 +167,10 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
 
 
 def topk(query_scores, k, backend="numba", sorted=True):
-    """
-    This function is used to retrieve the top-k results for a single query. It will only work
-    on a 1-dimensional array of scores.
+    """Return scores and indices for the top k entries of a 1-D score array.
+
+    Descending order is by score with ascending indices for ties and NaNs last.
+    ``sorted=False`` selects the same entries in an unspecified order.
     """
     if backend not in ["numba"]:
         raise ValueError(

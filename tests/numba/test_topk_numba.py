@@ -21,6 +21,21 @@ class TestTopKSingleQuery(unittest.TestCase):
         self.expected_scores = np.sort(self.scores)[-self.k:][::-1]
         self.expected_indices = np.argsort(self.scores)[-self.k:][::-1]
 
+    def test_integer_and_boolean_extrema(self):
+        smallest = np.iinfo(np.int64).min
+        largest = np.iinfo(np.uint64).max
+        examples = [
+            (np.array([smallest, 0, smallest], dtype=np.int64), [1, 0, 2]),
+            (np.array([0, 0, largest], dtype=np.uint64), [2, 0, 1]),
+            (np.array([False, True, False]), [1, 0, 2]),
+        ]
+        for scores, expected in examples:
+            for k in (2, 3):
+                with self.subTest(dtype=scores.dtype, k=k):
+                    values, indices = topk(scores, k, backend="numba")
+                    np.testing.assert_array_equal(indices, expected[:k])
+                    np.testing.assert_array_equal(values, scores[expected[:k]])
+
     def check_results(self, result_scores, result_indices, sorted=True):
         if sorted:
             np.testing.assert_allclose(result_scores, self.expected_scores)

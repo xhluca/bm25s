@@ -12,57 +12,49 @@ else:
 
 
 def _topk_numpy(query_scores, k, sorted):
-    """Return the top-k scores and indices, breaking ties by ascending document index.
-
-    This matches the behaviour of jax.lax.top_k so that results are consistent
-    across backends (important for reproducibility).
-    """
-    n = query_scores.shape[0]
+    query_scores = np.asarray(query_scores)
+    n = len(query_scores)
+    k = min(k, n)
     if k == 0:
         return query_scores[:0], np.empty(0, dtype=np.intp)
-    if np.isnan(query_scores).any():
+    if k == n:
         indices = np.arange(n)
-        order = np.lexsort((indices, -query_scores))[:k]
-        return query_scores[order], order
-    if k >= n:
-        # full ranking
-        indices = np.arange(n)
-        order = np.lexsort((indices, -query_scores))
         if not sorted:
-            # still return the same set, but order is not guaranteed; we return sorted for consistency
-            pass
-        return query_scores[order][:k], order[:k]
-
-    # Use argpartition to find a threshold efficiently
-    partitioned_ind = np.argpartition(query_scores, -k)
-    thresh = query_scores[partitioned_ind[-k]]
-
-    # All documents strictly above the threshold must be included
-    greater_mask = query_scores > thresh
-    greater_ind = np.flatnonzero(greater_mask)
-
-    # Among documents at the threshold, take the ones with the smallest indices
-    # until we have exactly k documents
-    tie_mask = query_scores == thresh
-    tie_ind = np.flatnonzero(tie_mask)
-    n_greater = greater_ind.shape[0]
-    n_needed = k - n_greater
-    # sort ties by index (already ascending from flatnonzero) and take the first n_needed
-    selected_ties = tie_ind[:n_needed]
-
-    selected = np.concatenate([greater_ind, selected_ties])
-
-    if sorted:
-        # sort the selected by score descending, then index ascending
-        sel_scores = query_scores[selected]
-        order = np.lexsort((selected, -sel_scores))
-        final_ind = selected[order]
-        final_scores = sel_scores[order]
+            return query_scores.copy(), indices
+        selected = indices
+        scores = query_scores
+        has_nan = np.isnan(scores.min())
     else:
-        final_ind = selected
-        final_scores = query_scores[selected]
+        boundary = n - k - 1
+        indexes = np.argpartition(query_scores, boundary)
+        selected = indexes[boundary + 1 :]
+        scores = query_scores[selected]
+        lowest = scores.min()
+        has_nan = np.isnan(lowest)
+        if has_nan:
+            # Partition puts NaNs last. Rank every score when one reaches the
+            # candidate set, so finite scores can displace those NaNs.
+            selected = np.arange(n)
+            scores = query_scores
+        else:
+            threshold = query_scores[indexes[boundary]]
+            if lowest == threshold:
+                higher = selected[scores > threshold]
+                ties = np.flatnonzero(query_scores == threshold)
+                selected = np.concatenate((higher, ties[: k - len(higher)]))
+                scores = query_scores[selected]
 
-    return final_scores, final_ind
+    if sorted or len(selected) != k:
+        # Sort ascending with descending indices and reverse the result.
+        # Never negate scores: signed minima, unsigned values and booleans
+        # cannot safely be ordered that way.
+        if has_nan:
+            order = np.lexsort((-selected, scores, ~np.isnan(scores)))[::-1][:k]
+        else:
+            order = np.lexsort((-selected, scores))[::-1]
+        selected = selected[order]
+        scores = scores[order]
+    return scores, selected
 
 
 def _topk_jax(query_scores, k):
@@ -74,9 +66,12 @@ def _topk_jax(query_scores, k):
 
 
 def topk(query_scores, k, backend="auto", sorted=True):
-    """
-    This function is used to retrieve the top-k results for a single query. It will only work
-    on a 1-dimensional array of scores.
+    """Return scores and indices for the top k entries of a 1-D score array.
+
+    The NumPy backend accepts array-like inputs and orders scores in
+    descending order, with ascending indices for ties and NaNs last.
+    With NumPy, ``sorted=False`` selects the same entries in an
+    unspecified order. The JAX backend follows ``jax.lax.top_k``.
     """
     if backend == "auto":
         # if jax.lax is available, use it to speed up selection, otherwise use numpy
