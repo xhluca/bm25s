@@ -723,7 +723,10 @@ Similarly, for MSMARCO (8M+ documents, 300M+ tokens), we show the following resu
 malformed merged files from the original subsets. The merge and BEIR loaders
 prefer UTF-8 for JSONL and qrels TSV files. If a file is invalid UTF-8 and the
 system uses a different default encoding, they try that encoding and emit a
-`DeprecationWarning`. Convert legacy files to UTF-8 to keep IDs portable.
+`DeprecationWarning`. Validation rewinds the same open file. Non-seekable
+inputs such as pipes are read once using the system default encoding, with
+the same warning if it is not UTF-8. Convert legacy files to UTF-8 to keep
+IDs portable.
 
 Queries use raw UTF-8 with orjson. Read JSONL by iterating over the file, since
 `str.splitlines()` also splits on Unicode separators U+2028 and U+2029 inside
