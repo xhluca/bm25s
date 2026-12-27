@@ -159,10 +159,12 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
-An index-only save preserves an existing corpus file and warns that
-`load_corpus=True` with the same `corpus_name` may pair the new index with older
-documents. To keep the index and documents aligned, pass a matching corpus or
-save to a new directory.
+An index-only save leaves existing corpus files in place. It warns when
+`corpus_name` names an existing regular file because `load_corpus=True` can
+pair the new index with older documents. By default, `load_corpus=False`
+returns document indices. You can pass `corpus_name=None` when saving only
+the index to skip the corpus check. To keep the index and documents aligned,
+pass a matching corpus or save to a new directory.
 
 
 ### Corpus Format

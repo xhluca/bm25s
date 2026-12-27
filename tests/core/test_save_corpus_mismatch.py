@@ -1,4 +1,6 @@
 import unittest
+from unittest.mock import patch
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bm25s
@@ -14,6 +16,17 @@ class TestSaveCorpusMismatch(unittest.TestCase):
                 loaded = bm25s.BM25.load(path, show_progress=False)
                 self.assertIsNone(loaded.corpus)
 
+    def test_index_only_save_ignores_non_regular_corpus_path(self):
+        model = bm25s.BM25()
+        model.index([["alpha"]], show_progress=False)
+        with TemporaryDirectory() as path:
+            (Path(path) / "corpus.jsonl").mkdir()
+            with patch("bm25s.logger.warning") as warn:
+                model.save(path, show_progress=False)
+                model.save(path, corpus_name=None, show_progress=False)
+            warn.assert_not_called()
+            self.assertTrue((Path(path) / "corpus.jsonl").is_dir())
+
     def test_index_only_save_warns_on_existing_corpus(self):
         with TemporaryDirectory() as path:
             old = bm25s.BM25()
@@ -26,6 +39,11 @@ class TestSaveCorpusMismatch(unittest.TestCase):
                 new.save(path, show_progress=False)
             self.assertTrue(any("existing corpus file" in msg for msg in cm.output))
 
+            with patch("bm25s.logger.warning") as warn:
+                new.save(path, corpus_name=None, show_progress=False)
+            warn.assert_not_called()
+            default_loaded = bm25s.BM25.load(path, show_progress=False)
+            self.assertIsNone(default_loaded.corpus)
             loaded = bm25s.BM25.load(path, load_corpus=True, show_progress=False)
             # Corpus is preserved (warning only), so the old documents are returned
             hits = loaded.retrieve([["alpha"]], k=1, show_progress=False)
