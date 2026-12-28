@@ -212,6 +212,16 @@ class TestTokenizer(unittest.TestCase):
         # Check if the stopwords are loaded correctly
         self.assertEqual(stopwords, tuple(tokenizer2.stopwords))
 
+    def test_save_load_unicode_stopwords(self):
+        for stopwords in ("german", ["café", "中文", "🚀"]):
+            with self.subTest(stopwords=stopwords):
+                tokenizer = Tokenizer(stopwords=stopwords)
+                tokenizer.save_stopwords(self.tmpdir)
+
+                restored = Tokenizer(stopwords=None)
+                restored.load_stopwords(self.tmpdir)
+                self.assertEqual(restored.stopwords, list(tokenizer.stopwords))
+
     def test_empty_sentence_and_unknown_word(self):
         corpus = [
             "a cat is a feline and likes to purr",
