@@ -3,13 +3,13 @@
 A PR is closed when all of these hold:
   * it is open and not a draft, and has no `keep-open` label;
   * a maintainer (owner, member or collaborator) has an outstanding "changes requested" review
-    (their latest approve/request-changes review is the request, and it was not dismissed);
-  * that request is at least one calendar month old, counted from the reviewer's first request
-    on the current commit;
-  * the PR author has done nothing since that request: no new commit, comment or review.
+    of the current commit (not followed by their approval, and not dismissed);
+  * the first such request is at least one calendar month old;
+  * the PR author has not commented or reviewed since that request.
 
-A new review after new commits (or after an author reply) restarts the month. Re-reviews of
-unchanged code and other people's comments do not. The bot (GITHUB_TOKEN) explains why it closes the
+New commits stop the clock until someone requests changes again, and a request after an author
+reply restarts it. Reviewer bots re-reviewing the same code and
+other people commenting do not keep a PR alive. The bot (GITHUB_TOKEN) explains why it closes the
 PR and invites the author to open a new one. Closed PRs get the `stale-changes-requested` label
 and the comment records the author and head commit, so the work can be salvaged later with
 attribution (see list_salvage_prs.py). Set DRY_RUN=1 to report without changing anything.
@@ -65,39 +65,30 @@ def paginate(path, request=api):
         page += 1
 
 
-def outstanding_requests(reviews):
-    """Maintainers still requesting changes: {reviewer: [times they asked on the same commit]}.
+def outstanding_requests(reviews, head):
+    """Maintainers still requesting changes on commit `head`: {reviewer: [times they asked]}.
 
-    Requests repeated on one commit are kept together, so a re-review of unchanged code does not
-    look like a new request. A request on another commit, an approval or a dismissal starts over.
+    Requests on earlier commits don't count: the code has changed since, so the author is waiting
+    for a new review. An approval or a dismissal clears the reviewer's earlier requests.
     """
-    runs = {}
+    requests_ = {}
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
         user = (review.get("user") or {}).get("login")
         if not (user and review["state"] in DECISIVE
                 and review.get("author_association") in MAINTAINER_ASSOCIATIONS):
             continue
         if review["state"] != "CHANGES_REQUESTED":
-            runs.pop(user, None)
-            continue
-        commit, when = review.get("commit_id"), parse_time(review["submitted_at"])
-        if user in runs and runs[user][0] == commit:
-            runs[user][1].append(when)
-        else:
-            runs[user] = (commit, [when])
-    return {user: times for user, (_, times) in runs.items()}
+            requests_.pop(user, None)
+        elif review.get("commit_id") == head:
+            requests_.setdefault(user, []).append(parse_time(review["submitted_at"]))
+    return requests_
 
 
-def last_author_activity(repository, pr, request=api):
-    """The author's most recent commit, comment or review as (time, description), or None."""
+def last_author_reply(repository, pr, request=api):
+    """The author's most recent comment or review as (time, description), or None."""
     author = pr["user"]["login"]
     number = pr["number"]
     seen = []
-    for commit in paginate(f"/repos/{repository}/pulls/{number}/commits", request):
-        info = commit["commit"]
-        for who in ("committer", "author"):
-            if info.get(who, {}).get("date"):
-                seen.append((parse_time(info[who]["date"]), f"commit {commit['sha'][:7]}"))
     for kind, path in (("comment", f"/repos/{repository}/issues/{number}/comments"),
                        ("review comment", f"/repos/{repository}/pulls/{number}/comments"),
                        ("review", f"/repos/{repository}/pulls/{number}/reviews")):
@@ -108,15 +99,15 @@ def last_author_activity(repository, pr, request=api):
     return max(seen, default=None)
 
 
-def clock_start(requests_, activity=None):
-    """When the author's month began: the first request they have not reacted to.
+def clock_start(requests_, reply=None):
+    """When the author's month began: the first request they have not replied to.
 
-    Each reviewer's clock starts at their first request after the author's last activity (or at
-    their latest one if the author has reacted to them all). The most recent clock counts.
+    Each reviewer's clock starts at their first request after the author's last reply (or at
+    their latest one if the author has replied to them all). The most recent clock counts.
     """
     starts = []
     for times in requests_.values():
-        unanswered = [when for when in times if activity is None or when >= activity[0]]
+        unanswered = [when for when in times if reply is None or when >= reply[0]]
         starts.append(unanswered[0] if unanswered else times[-1])
     return max(starts)
 
@@ -155,19 +146,20 @@ def process_pr(repository, pr, today, dry_run=False, request=api):
         return "draft, skipped"
     if any(label["name"] == KEEP_OPEN_LABEL for label in pr.get("labels", [])):
         return f"labelled {KEEP_OPEN_LABEL}, skipped"
-    requests_ = outstanding_requests(paginate(f"/repos/{repository}/pulls/{number}/reviews", request))
+    reviews = paginate(f"/repos/{repository}/pulls/{number}/reviews", request)
+    requests_ = outstanding_requests(reviews, pr["head"]["sha"])
     if not requests_:
-        return "no outstanding change request"
+        return "no outstanding change request on the current commit"
     requested_at = clock_start(requests_)
     cutoff = months_before(today, 1)
     if requested_at.date() > cutoff:
         return f"change request from {requested_at:%Y-%m-%d} is under a month old"
-    activity = last_author_activity(repository, pr, request)
-    requested_at = clock_start(requests_, activity)
+    reply = last_author_reply(repository, pr, request)
+    requested_at = clock_start(requests_, reply)
     if requested_at.date() > cutoff:
         return f"change request from {requested_at:%Y-%m-%d} is under a month old"
-    if activity and activity[0] > requested_at:
-        return f"author responded after the request ({activity[1]})"
+    if reply and reply[0] > requested_at:
+        return f"author responded after the request ({reply[1]})"
     if dry_run:
         return f"WOULD CLOSE (changes requested {requested_at:%Y-%m-%d}, no author activity since)"
     ensure_label(repository, request)
