@@ -149,6 +149,32 @@ class TestIndexRefresh(unittest.TestCase):
         self.assertEqual(self.corpus[0], {"id": 1})
         self.assertEqual(load_mmindex(self.path), [])
 
+    @unittest.skipUnless(os.name == "posix", "requires Unix file links")
+    def test_refresh_follows_a_relative_symlink(self):
+        target = self.index.rename(self.index.with_name("shared.json"))
+        self.index.symlink_to(target.name)
+        self.corpus.load()
+        self.assertTrue(self.index.is_symlink())
+        self.assertEqual(target.read_text(), "[0]")
+        self.assertEqual(load_mmindex(self.path), [0])
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix file links")
+    def test_refresh_updates_both_hard_links(self):
+        other = self.path.with_name("other.jsonl")
+        alias = other.with_suffix(".mmindex.json")
+        os.link(self.index, alias)
+        self.corpus.load()
+        self.assertTrue(self.index.samefile(alias))
+        self.assertEqual(load_mmindex(other), [0])
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix permissions")
+    def test_deleted_index_is_recreated_with_normal_creation_permissions(self):
+        mode = self.index.stat().st_mode
+        self.index.unlink()
+        self.corpus.load()
+        self.assertEqual(self.index.stat().st_mode, mode)
+        self.assertEqual(load_mmindex(self.path), [0])
+
     def test_readers_see_the_previous_index_until_the_new_one_is_ready(self):
         def serialize(offsets):
             self.assertEqual(load_mmindex(self.path), [])

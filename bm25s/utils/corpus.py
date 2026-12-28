@@ -66,28 +66,60 @@ def save_mmindex(indexes, path, encoding="utf-8"):
         f.write(json_functions.dumps(indexes))
 
 
+def _lock_shared_index(file, *, writing):
+    """Coordinate hard-link readers and writers until their file handle closes."""
+    if os.name == "nt":
+        import msvcrt
+
+        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK if writing else msvcrt.LK_RLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(file, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
+
+
 def _replace_mmindex(indexes, path, encoding):
-    """Publish a refreshed index without exposing a truncated file to other readers."""
+    """Refresh the index without replacing a link or detaching its other names."""
     index_file = change_extension(path, ".mmindex.json")
+    payload = json_functions.dumps(indexes).encode(encoding)
     try:
-        # Replacing a file only checks directory permissions. Require write access
-        # to the existing index too, and preserve its mode when replacing it.
-        with open(index_file, "r+b") as current:
-            mode = stat.S_IMODE(os.fstat(current.fileno()).st_mode)
+        current = open(index_file, "r+b")
     except FileNotFoundError:
         mode = None
+    else:
+        with current:
+            info = os.fstat(current.fileno())
+            if info.st_nlink > 1:
+                # Replacing one hard link would strand the others on the empty index.
+                _lock_shared_index(current, writing=True)
+                previous = current.read()
+                current.seek(0)
+                try:
+                    current.write(payload)
+                    current.truncate()
+                    current.flush()
+                except OSError:
+                    current.seek(0)
+                    current.write(previous)
+                    current.truncate()
+                    current.flush()
+                    raise
+                return
+            mode = stat.S_IMODE(info.st_mode)
 
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w", encoding=encoding, dir=os.path.dirname(index_file), delete=False
-    )
+    target = os.path.realpath(index_file)
     try:
-        with tmp:
-            tmp.write(json_functions.dumps(indexes))
-        if mode is not None:
-            os.chmod(tmp.name, mode)
-        os.replace(tmp.name, index_file)
-    except BaseException:
-        os.unlink(tmp.name)
+        # A new file inside a private directory honors the same umask as save_mmindex.
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(target)) as directory:
+            tmp = os.path.join(directory, "index")
+            with open(tmp, "xb") as output:
+                output.write(payload)
+            if mode is not None:
+                os.chmod(tmp, mode)
+            os.replace(tmp, target)
+    except OSError as exc:
+        if exc.filename is not None:
+            exc.filename = index_file
         raise
 
 
@@ -95,6 +127,8 @@ def load_mmindex(path, encoding="utf-8"):
     path = str(path)
     index_file = change_extension(path, ".mmindex.json")
     with open(index_file, "r", encoding=encoding) as f:
+        if os.fstat(f.fileno()).st_nlink > 1:
+            _lock_shared_index(f, writing=False)
         return json_functions.loads(f.read())
 
 
@@ -246,7 +280,11 @@ class JsonlCorpus:
         Also, if there is an existing file and mmap object, this will close them before reopening.
         If the line index is empty but the corpus now contains records, reopening rebuilds
         the index. With save_index=True (the default), this also writes the updated index
-        to disk. Set save_index=False to rebuild it in memory only.
+        to disk. Set save_index=False for a memory-only rebuild, which is also
+        the default for older objects without this attribute. Regular indexes
+        and symlink targets are replaced atomically. Hard links are updated
+        in place under a file lock. After a failed refresh, fix the cause and
+        call load() again to retry.
         """
         self.close()  # close any existing file and mmap objects
 

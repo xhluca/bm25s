@@ -201,7 +201,15 @@ If a `JsonlCorpus` was indexed while empty, reopening it after adding records
 rebuilds the line offsets. By default, this replaces the saved `.mmindex.json`
 and requires write access to the index and its directory. On read-only storage,
 pass `save_index=False` to rebuild in memory without a `PermissionError`.
+Older objects without a `save_index` attribute rebuild in memory only.
 Changes to an already populated corpus are not detected.
+
+A refresh atomically replaces a regular index or the target of a symbolic link.
+Hard-linked indexes share one file, so a refresh writes in place under a lock.
+Use `load_mmindex` to read these indexes while a refresh is running. External
+readers that ignore the lock can see an incomplete write. Prefer independent
+index files if you need atomic replacement even when a writer crashes.
+After a failed refresh, correct the problem and call `load()` again.
 
 For an example that shows how to quickly index a 2M-documents corpus (Natural Questions), check out [`examples/index_nq.py`](examples/index_nq.py).
 
