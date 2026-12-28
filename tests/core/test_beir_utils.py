@@ -50,6 +50,40 @@ class TestBeirJsonlLoaders(unittest.TestCase):
             self.load_records('{"text":"rain"}\n', remove=["_id"], return_dict=False)
         self.assertEqual(error.exception.args, ("_id",))
 
+    def test_load_jsonl_propagates_removal_key_errors(self):
+        class BadHash(str):
+            def __hash__(self):
+                raise KeyError("sentinel-hash")
+
+        class BadComparison(str):
+            __hash__ = str.__hash__
+
+            def __eq__(self, other):
+                raise KeyError(self)
+
+        for record in ('{"metadata":{}}', '{"text":"rain"}', '{}'):
+            with self.subTest(record=record), self.assertRaisesRegex(KeyError, "sentinel-hash"):
+                self.load_records(record, remove=[BadHash("metadata")], return_dict=False)
+
+        key = BadComparison("metadata")
+        with self.assertRaises(KeyError) as error:
+            self.load_records('{"metadata":{}}', remove=[key], return_dict=False)
+        self.assertIs(error.exception.args[0], key)
+
+    def test_load_jsonl_checks_other_removal_keys_only_once(self):
+        class CountingKey(str):
+            calls = 0
+
+            def __hash__(self):
+                self.calls += 1
+                return super().__hash__()
+
+        key = CountingKey("text")
+        self.assertEqual(
+            self.load_records('{"text":"rain"}', remove=[key], return_dict=False), [{}]
+        )
+        self.assertEqual(key.calls, 1)
+
     def test_load_jsonl_removes_list_items_by_index(self):
         self.assertEqual(
             self.load_records("[1,2]\n", remove=[0], return_dict=False), [[2]]

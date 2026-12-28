@@ -269,11 +269,16 @@ def load_jsonl(
                 line["title"] = line.get("title")
             if remove is not None:
                 for key in remove:
-                    try:
-                        del line[key]
-                    except KeyError:
-                        if key != "metadata" or not isinstance(line, dict):
-                            raise
+                    # Check absence directly so errors from key methods propagate.
+                    if (
+                        isinstance(line, dict)
+                        and isinstance(key, str)
+                        and str.__eq__(key, "metadata")
+                        and "metadata" not in line
+                        and key not in line
+                    ):
+                        continue
+                    del line[key]
             corpus.append(line)
             # update the progress bar wrt the number of bytes read
 
