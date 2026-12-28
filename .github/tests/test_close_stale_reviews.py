@@ -145,6 +145,17 @@ class CloseStaleReviewsTest(unittest.TestCase):
         fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z", user="other")])
         self.assertIn("under a month", self.run_pr(fake))
 
+    def test_latest_author_activity_counts(self):
+        fake = FakeGitHub(reviews=[review("CHANGES_REQUESTED", "2026-10-10T00:00:00Z")],
+                          issue_comments=[comment("2026-10-05T00:00:00Z"), comment("2026-11-25T00:00:00Z")])
+        self.assertIn("author responded", self.run_pr(fake))
+        self.assertEqual(fake.writes, [])
+
+    def test_activity_at_the_request_time_does_not_restart_the_clock(self):
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z")],
+                          issue_comments=[comment("2026-10-01T10:00:00Z")])
+        self.assertTrue(self.run_pr(fake).startswith("CLOSED (changes requested 2026-10-01"))
+
     def test_draft_and_keep_open_label_are_skipped(self):
         fake = FakeGitHub(reviews=[OLD_REQUEST])
         self.assertIn("draft", self.run_pr(fake, dict(PR, draft=True)))
