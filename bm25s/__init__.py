@@ -143,21 +143,33 @@ def _is_tuple_of_list_of_tokens(obj):
     return True
 
 
+def _file_id(file):
+    """Identify a path or file descriptor by device and inode, or None if unavailable."""
+    try:
+        info = os.stat(file)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
 @contextmanager
 def _save_path(path, mapped):
-    if not mapped or not path.exists():
+    """Yield a path to write to without truncating a file whose id is in `mapped`."""
+    file_id = _file_id(path) if mapped else None
+    # None in `mapped` is a file that could not be identified, so it could be this one.
+    if file_id is None or not (file_id in mapped or None in mapped):
         yield path
         return
 
-    if not os.access(path, os.W_OK):
-        raise PermissionError(f"Cannot write to {path}")
+    target = path.resolve()
+    if not os.access(target, os.W_OK):
+        raise PermissionError(f"Cannot write to {target}")
 
-    # Never truncate a file that may still be backing a live mapping.
-    with TemporaryDirectory(dir=path.parent) as directory:
+    with TemporaryDirectory(dir=target.parent) as directory:
         pending = Path(directory) / path.name
         yield pending
-        copymode(path, pending)
-        pending.replace(path)
+        copymode(target, pending)
+        pending.replace(target)
 
 
 class BM25:
@@ -978,6 +990,12 @@ class BM25:
         Save the BM25S index to the `save_dir` directory. This will save the scores array,
         the indices array, the indptr array, the vocab dictionary, and the parameters.
 
+        If the index was loaded with ``mmap=True``, it still reads its files from disk.
+        Saving over those files replaces them instead of overwriting them, which needs a
+        writable directory and temporary disk space for the new copy. ``PermissionError``
+        is raised if permissions do not allow this. All other files are overwritten in
+        place, including files that are only mapped by another ``BM25`` object or process.
+
         If saving fails partway (for example, because a corpus entry cannot be serialized
         to JSON), some files may already have been written to `save_dir`. Do not use that
         directory until a later call to `save` succeeds.
@@ -1034,7 +1052,18 @@ class BM25:
         save_dir = Path(save_dir)
         save_dir.mkdir(parents=True, exist_ok=True)
 
-        mapped = any(isinstance(array, np.memmap) for array in self.scores.values())
+        # Files that this index is still reading
+        mapped = {
+            getattr(array, "_file_id", None)
+            for array in self.scores.values()
+            if isinstance(array, np.memmap) and array.filename is not None
+        }
+        for source in (self.corpus, corpus):
+            if isinstance(source, utils.corpus.JsonlCorpus):
+                # A closed corpus is reopened by path
+                file_obj = source.file_obj
+                mapped.add(_file_id(file_obj.fileno() if file_obj else source.path))
+
         for name, key in (
             (data_name, "data"),
             (indices_name, "indices"),
@@ -1077,8 +1106,7 @@ class BM25:
         corpus = corpus if corpus is not None else self.corpus
 
         if corpus is not None:
-            protect = mapped or isinstance(corpus, utils.corpus.JsonlCorpus)
-            with _save_path(save_dir / corpus_name, protect) as target, open(
+            with _save_path(save_dir / corpus_name, mapped) as target, open(
                 target, "wt", encoding="utf-8"
             ) as f:
                 # if it's not an iterable, we skip
@@ -1164,6 +1192,11 @@ class BM25:
         data = np.load(data_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
         indices = np.load(indices_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
         indptr = np.load(indptr_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
+
+        for array in (data, indices, indptr):
+            if isinstance(array, np.memmap):
+                # `save` needs the file that is mapped, even if its path changes later
+                array._file_id = _file_id(array.filename)
 
         scores = {}
         scores["data"] = data

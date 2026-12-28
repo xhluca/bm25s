@@ -385,6 +385,10 @@ retriever = bm25s.BM25.load("bm25s_very_big_index", mmap=True)
 
 For an example of how to use retrieve using the `mmap=True` mode, check out [`examples/retrieve_nq.py`](examples/retrieve_nq.py).
 
+#### Saving a memory-mapped index
+
+You can save a memory-mapped index back to the directory it was loaded from. Files that the index is still reading are replaced instead of overwritten, which needs a writable directory and temporary disk space for the new copy. Files that are only mapped by another `BM25` object or process are overwritten in place, so save to a new directory if something else is still reading them.
+
 
 ## Tokenization
 
