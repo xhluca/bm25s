@@ -3,6 +3,8 @@ from collections import Counter
 from functools import partial
 
 import os
+import pickle
+import stat
 import logging
 from pathlib import Path
 import json
@@ -140,6 +142,41 @@ def _is_tuple_of_list_of_tokens(obj):
     return True
 
 
+def _open_nonblocking(path, flags):
+    # Opening a FIFO for reading would otherwise wait for a writer before fstat.
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
+def _read_saved_array(path, allow_pickle, mmap_mode):
+    """Read the np.save fallback from the same regular file we checked."""
+    with open(path, "rb", opener=_open_nonblocking) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Expected a regular file")
+        if not info.st_size:
+            raise EOFError("Empty array file")
+        if mmap_mode is None:
+            array = np.lib.format.read_array(stream, allow_pickle=allow_pickle)
+            if not isinstance(array, np.ndarray):
+                raise ValueError("Expected a NumPy array")
+            return array
+
+        # np.load with mmap_mode reopens a pathname. Map the open stream instead.
+        version = np.lib.format.read_magic(stream)
+        if version == (1, 0):
+            shape, fortran, dtype = np.lib.format.read_array_header_1_0(stream)
+        elif version == (2, 0):
+            shape, fortran, dtype = np.lib.format.read_array_header_2_0(stream)
+        else:
+            raise ValueError(f"Unsupported mapped array version: {version}")
+        if dtype.hasobject:
+            raise ValueError("Cannot memory-map an object array")
+        return np.memmap(
+            stream, mode=mmap_mode, dtype=dtype, offset=stream.tell(),
+            shape=shape, order="F" if fortran else "C",
+        )
+
+
 def _load_array(save_dir: Path, name, *, allow_pickle, mmap_mode=None):
     """Prefer the requested file, preserving its error if the np.save fallback fails."""
     # Use the filename directly in the common case. Preserve pathlib normalization
@@ -161,10 +198,9 @@ def _load_array(save_dir: Path, name, *, allow_pickle, mmap_mode=None):
         # A blank name denotes the directory itself, not a sibling named <dir>.npy.
         if not fallback_allowed:
             raise
-        # Let NumPy open the path directly, including for memory-mapped arrays.
         try:
-            return np.load(path + ".npy", allow_pickle=allow_pickle, mmap_mode=mmap_mode)
-        except (OSError, ValueError, EOFError) as exc:
+            return _read_saved_array(path + ".npy", allow_pickle, mmap_mode)
+        except (OSError, ValueError, EOFError, pickle.UnpicklingError) as exc:
             raise missing from exc
 
 
@@ -1141,7 +1177,9 @@ class BM25:
         data_name : str
             The name of the file that contains the data array.
             If the exact file is missing, its name is also tried with .npy appended
-            unless it already ends in .npy.
+            unless it already ends in .npy. All array fallbacks require a regular
+            file written by np.save. Missing or invalid fallbacks raise the original
+            FileNotFoundError. Mapped fallbacks support non-object NPY v1 and v2.
 
         indices_name : str
             The name of the file that contains the indices array.
@@ -1211,7 +1249,9 @@ class BM25:
         data_name : str
             The name of the file that contains the data array.
             If the exact file is missing, its name is also tried with .npy appended
-            unless it already ends in .npy.
+            unless it already ends in .npy. All array fallbacks require a regular
+            file written by np.save. Missing or invalid fallbacks raise the original
+            FileNotFoundError. Mapped fallbacks support non-object NPY v1 and v2.
 
         indices_name : str
             The name of the file that contains the indices array.

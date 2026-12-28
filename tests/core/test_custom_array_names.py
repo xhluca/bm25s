@@ -1,3 +1,5 @@
+import os
+import pickle
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,6 +69,53 @@ class TestCustomArrayNames(unittest.TestCase):
                     # An exact match is authoritative, even if corrupt.
                     with self.assertRaises(ValueError):
                         retriever.load_scores(root, data_name="broken.npy", mmap=mmap)
+
+    def test_fallback_accepts_only_saved_arrays(self):
+        retriever = BM25(backend="numpy")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (root / "archive.npy").open("wb") as output:
+                np.savez(output, values=[1])
+            (root / "mapping.npy").write_bytes(pickle.dumps({"key": 3}))
+            (root / "invalid.npy").write_bytes(b"invalid pickle")
+            for name in ("mapping", "archive", "invalid"):
+                for mmap in (False, True):
+                    with self.subTest(name=name, mmap=mmap):
+                        with self.assertRaises(FileNotFoundError) as error:
+                            retriever.load_scores(
+                                root, data_name=name, allow_pickle=True, mmap=mmap
+                            )
+                        self.assertEqual(error.exception.filename, str(root / name))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires named pipes")
+    def test_fallback_skips_named_pipes(self):
+        retriever = BM25(backend="numpy")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            os.mkfifo(root / "scores.npy")
+            for mmap in (False, True):
+                with self.subTest(mmap=mmap):
+                    with self.assertRaises(FileNotFoundError) as error:
+                        retriever.load_scores(root, data_name="scores", mmap=mmap)
+                    self.assertEqual(error.exception.filename, str(root / "scores"))
+
+    def test_mapped_fallback_preserves_layout_and_dtype(self):
+        retriever = BM25(backend="numpy")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            values = np.asfortranarray(np.arange(6, dtype=">i4").reshape(2, 3))
+            with (root / "scores.npy").open("wb") as output:
+                np.lib.format.write_array(output, values, version=(2, 0))
+            np.save(root / "indices.csc.index.npy", [0])
+            np.save(root / "indptr.csc.index.npy", [0, 1])
+            retriever.load_scores(root, data_name="scores", mmap=True)
+            result = retriever.scores["data"]
+            self.assertIsInstance(result, np.memmap)
+            self.assertFalse(result.flags.writeable)
+            self.assertTrue(result.flags.f_contiguous)
+            self.assertEqual(result.dtype, values.dtype)
+            np.testing.assert_array_equal(result, values)
+            del result, retriever
 
     def test_empty_array_name_does_not_load_a_sibling_of_the_directory(self):
         retriever = BM25(method="bm25+", backend="numpy")

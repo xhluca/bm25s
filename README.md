@@ -166,6 +166,9 @@ if the exact file is missing. Names ending in `.npy` are used as given.
 
 Both `load_scores` and `load` follow this rule for score arrays, including
 memory-mapped loads. `load` also applies it to the non-occurrence array.
+A fallback must be a regular file containing an array written by `np.save`.
+Pipes, ZIP archives and standalone pickles are not supported as fallbacks.
+Mapped fallbacks support non-object arrays in NPY versions 1 and 2.
 Trying a second name costs an extra lookup when the requested file is missing.
 If the fallback is missing, unreadable or corrupt, the error names the original
 request. Errors from an existing exact file are reported directly.
