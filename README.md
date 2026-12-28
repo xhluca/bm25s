@@ -204,17 +204,21 @@ pass `save_index=False` to rebuild in memory without a `PermissionError`.
 Older objects without a `save_index` attribute rebuild in memory only.
 Changes to an already populated corpus are not detected.
 
-Use regular files for indexes. A refresh checks the write length before
-atomically replacing a regular index or a symlink target, preserving its mode
-bits. A hard-linked index is updated in place. Refreshes, direct `save_mmindex`
-writes and `load_mmindex` reads share a file lock for these links.
+Use regular files for indexes. A short write raises `OSError`. A refresh
+atomically replaces a regular index or a symlink target and preserves its mode
+bits. New indexes use mode `0666` filtered by the process umask. Hard links
+share an in-place update under a lock with `save_mmindex` and `load_mmindex`.
 
-Refreshing a hard-linked index needs room for a backup in the index directory.
-If writing fails, the refresh restores and verifies the old bytes. If restoration
-also fails, the exception names the backup. Restore it before opening another
-reader. After correcting the problem, retry `load()` on the same object.
-Direct saves do not make a backup. A crash or a reader ignoring the lock can
-still expose incomplete data.
+Refreshing a hard-linked index needs space for a backup in the index directory.
+If the write fails, the refresh restores and verifies the old bytes. If that
+also fails, the error names the backup. While it exists, reads, saves and
+refreshes through hard links in that directory raise `OSError`. Other
+directories do not share this check. Stop all users of the index, including
+those using other paths. Verify that the named backup matches your corpus,
+copy its contents back **in place**, verify the restored bytes, then remove
+that backup and retry `load()`. Do not pick a backup by directory order.
+After a crash the backup itself may be incomplete. Direct saves have no
+backup. Neither a crash nor readers ignoring the lock are covered.
 
 The scan uses the same open file as the mapping. If the corpus path points to
 a different file at the save check, the offsets stay in memory. Coordinate

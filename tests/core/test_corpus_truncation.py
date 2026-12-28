@@ -237,7 +237,8 @@ class TestIndexRefresh(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "requires Unix file links")
     def test_failed_restore_retains_a_verified_backup(self):
-        alias = self.path.with_name("alias.json")
+        other = self.path.with_name("alias.jsonl")
+        alias = other.with_suffix(".mmindex.json")
         os.link(self.index, alias)
         self.path.write_text('{"id":1}\n' * 4)
         original = open
@@ -260,10 +261,25 @@ class TestIndexRefresh(unittest.TestCase):
                 backup, = self.path.parent.glob(".mmindex-backup-*")
                 self.assertIn(str(backup), str(error.exception))
                 self.assertEqual(backup.read_bytes(), previous)
+                damaged = self.index.read_bytes()
+                with self.assertRaisesRegex(OSError, "recovery pending"):
+                    load_mmindex(other)
+                with self.assertRaisesRegex(OSError, "recovery pending"):
+                    save_mmindex([], other)
+                for _ in range(2):
+                    with self.assertRaises(OSError) as retry:
+                        self.corpus.load()
+                    self.assertIn(str(backup), str(retry.exception))
+                    self.assertEqual(list(self.path.parent.glob(".mmindex-backup-*")), [backup])
+                    self.assertEqual(backup.read_bytes(), previous)
+                    self.assertEqual(alias.read_bytes(), damaged)
                 self.index.write_bytes(backup.read_bytes())
                 backup.unlink()
                 self.assertTrue(self.index.samefile(alias))
                 self.assertEqual(load_mmindex(self.path), [0])
+        self.corpus.load()
+        self.assertEqual(len(self.corpus), 4)
+        self.assertEqual(list(self.path.parent.glob(".mmindex-backup-*")), [])
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires named pipes")
     def test_refresh_rejects_a_nonregular_index(self):

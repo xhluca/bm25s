@@ -2,7 +2,6 @@ import logging
 import mmap
 import os
 import stat
-import tempfile
 import errno
 import uuid
 
@@ -63,17 +62,22 @@ def _line_offsets(file, show_progress=False, leave_progress=True):
             pbar.close()
 
 
-def _open_index(path, flags):
+def _index_descriptor(path, flags):
     # Validate the open descriptor before a writer can truncate anything.
     flags = (flags & ~os.O_TRUNC) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(path, flags, 0o666)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise OSError(errno.EINVAL, "Expected a regular index file", path)
     except BaseException:
         os.close(fd)
         raise
-    return fd
+    return fd, info
+
+
+def _open_index(path, flags):
+    return _index_descriptor(path, flags)[0]
 
 
 def _write_index(output, payload):
@@ -86,29 +90,36 @@ def save_mmindex(indexes, path, encoding="utf-8"):
     index_file = change_extension(path, ".mmindex.json")
     payload = json_functions.dumps(indexes).encode(encoding)
     with open(index_file, "wb", opener=_open_index) as output:
-        if os.fstat(output.fileno()).st_nlink > 1:
-            _lock_shared_index(output, writing=True)
+        info = os.fstat(output.fileno())
+        if info.st_nlink > 1:
+            _lock_shared_index(output.fileno(), index_file, info, writing=True)
         _write_index(output, payload)
         output.truncate()
 
 
-def _lock_shared_index(file, *, writing):
+def _lock_shared_index(fd, path, info, *, writing):
     """Coordinate hard-link readers and writers until their file handle closes."""
     if os.name == "nt":
         import msvcrt
 
-        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK if writing else msvcrt.LK_RLCK, 1)
+        msvcrt.locking(fd, msvcrt.LK_LOCK if writing else msvcrt.LK_RLCK, 1)
     else:
         import fcntl
 
-        fcntl.flock(file, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
+        fcntl.flock(fd, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
+
+    # All hard links in this directory must see the same pending recovery.
+    backup = os.path.join(os.path.dirname(path), f".mmindex-backup-{info.st_dev}-{info.st_ino}")
+    if os.path.lexists(backup):
+        raise OSError(f"Index recovery pending. Check the backup at {backup} before retrying")
+    return backup
 
 
-def _refresh_shared_index(current, payload):
+def _refresh_shared_index(current, payload, info):
     """Keep a recoverable copy while updating all names of the same inode."""
-    _lock_shared_index(current, writing=True)
+    backup = _lock_shared_index(current.fileno(), current.name, info, writing=True)
     previous = current.read()
-    fd, backup = tempfile.mkstemp(dir=os.path.dirname(current.name), prefix=".mmindex-backup-")
+    fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     keep_backup = False
     try:
         with os.fdopen(fd, "wb") as output:
@@ -148,7 +159,7 @@ def _replace_mmindex(indexes, path, encoding):
             info = os.fstat(current.fileno())
             if info.st_nlink > 1:
                 # Replacing one hard link would strand the others on the empty index.
-                _refresh_shared_index(current, payload)
+                _refresh_shared_index(current, payload, info)
                 return
             mode = stat.S_IMODE(info.st_mode)
 
@@ -174,10 +185,14 @@ def _replace_mmindex(indexes, path, encoding):
 def load_mmindex(path, encoding="utf-8"):
     path = str(path)
     index_file = change_extension(path, ".mmindex.json")
-    with open(index_file, "r", encoding=encoding, opener=_open_index) as f:
-        if os.fstat(f.fileno()).st_nlink > 1:
-            _lock_shared_index(f, writing=False)
-        return json_functions.loads(f.read())
+    fd, info = _index_descriptor(index_file, os.O_RDONLY)
+    try:
+        if info.st_nlink > 1:
+            _lock_shared_index(fd, index_file, info, writing=False)
+        with open(fd, "r", encoding=encoding, closefd=False) as f:
+            return json_functions.loads(f.read())
+    finally:
+        os.close(fd)
 
 
 # now we can jump to any line in the file thanks to the index and mmap
@@ -331,10 +346,12 @@ class JsonlCorpus:
         to disk. Set save_index=False for a memory-only rebuild, which is also
         the default for older objects without this attribute. Regular indexes
         and symlink targets retain their mode bits on atomic replacement.
-        Only regular index files are supported. Hard links are updated in place
-        under the same lock as save_mmindex, with a backup in the index directory.
-        If restoration fails, the exception names the backup. Restore it before
-        opening another reader. Fix the error and retry load() on this object.
+        New indexes use 0o666 subject to the process umask. Short writes raise
+        OSError. Only regular files are supported. Hard links are refreshed in
+        place under a lock. If rollback fails, the named backup blocks retries
+        through hard links in the same directory. Stop all users, verify the
+        backup, restore its bytes in place, verify the result and remove that
+        backup before retrying load(). Links in other directories cannot see it.
 
         Rebuilding scans the mapped file's handle. If its path has already
         changed at the save check, offsets stay in memory. Reopen a new
