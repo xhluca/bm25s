@@ -27,7 +27,7 @@ except ImportError:
 from . import json_functions
 
 
-def _is_plain_record(value):
+def _is_plain_record(value, base=object):
     """Check for array and sequence hooks without invoking descriptors."""
     kind = type(value)
     if type(kind) is not type or issubclass(kind, (int, float, complex, str, bytes)):
@@ -43,8 +43,13 @@ def _is_plain_record(value):
         return False
     if type(getattr_static(value, "__getattribute__")) is not WrapperDescriptorType:
         return False
+    if base is not object and any(
+        getattr_static(kind, name, None) is not getattr_static(base, name)
+        for name in ("__iter__", "__len__")
+    ):
+        return False
     return all(
-        getattr_static(value, name, None) is None
+        getattr_static(value, name, None) is getattr_static(base, name, None)
         for name in (
             "__array__", "__array_interface__", "__array_struct__",
             "__getattr__", "__getitem__",
@@ -60,8 +65,8 @@ def _is_ragged_corpus_error(error, results):
     if not str(error).startswith("setting an array element with a sequence."):
         return False
 
-    # Native hooks may leave no Python frame. Only traverse exact lists and
-    # tuples so we never invoke an application's iterator a second time.
+    # Native hooks may leave no Python frame. Traverse sequences using the
+    # built-in iterator so we never retry an application's conversion code.
     plain = (
         str, bytes, int, float, complex, bool, dict, type(None), object,
         range, bytearray, memoryview, set, frozenset,
@@ -72,10 +77,13 @@ def _is_ragged_corpus_error(error, results):
     while pending:
         for value in pending.pop():
             kind = type(value)
-            if kind is list or kind is tuple:
+            if issubclass(kind, (list, tuple)):
+                base = list if issubclass(kind, list) else tuple
+                if kind is not base and not _is_plain_record(value, base):
+                    return False
                 if id(value) not in seen:
                     seen.add(id(value))
-                    pending.append(value)
+                    pending.append(base.__iter__(value))
             elif not any(kind is t for t in plain) and not _is_plain_record(value):
                 return False
     return True
@@ -84,10 +92,11 @@ def _is_ragged_corpus_error(error, results):
 def _reshape_corpus_results(results, shape):
     """Reshape matches without splitting a document across result cells.
 
-    Keep NumPy's inferred dtype for a one-dimensional result. For ragged
-    data or extra axes, store each original entry in one object-array cell
-    before restoring the requested shape.
-    Propagate conversion errors from application objects, even in nested entries.
+    Keep NumPy's inferred dtype for a one-dimensional result. Store each
+    original entry in one object-array cell if NumPy adds extra axes or
+    encounters ragged plain data. This includes list and tuple subclasses
+    that inherit the built-in sequence behavior without conversion hooks.
+    Propagate conversion errors even in nested entries.
     """
     try:
         array = np.array(results)

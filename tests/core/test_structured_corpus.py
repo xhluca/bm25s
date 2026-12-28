@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from collections import namedtuple
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -55,6 +56,47 @@ class TestStructuredCorpus(unittest.TestCase):
                 self.assertEqual(result.scores.shape, (2, 1))
                 self.assertIs(result.documents[0, 0], corpus[0])
                 self.assertIs(result.documents[1, 0], corpus[1])
+
+    def test_ragged_sequence_subclasses_keep_original_entries(self):
+        class ListRecord(list):
+            pass
+
+        class TupleRecord(tuple):
+            pass
+
+        Row = namedtuple("Row", "values")
+        for record in (ListRecord, TupleRecord, Row):
+            with self.subTest(record=record):
+                corpus = [record([1]), record([2, 3]), record([])]
+                documents = self.retriever.retrieve(
+                    self.queries, corpus=corpus, k=1, return_as="documents",
+                    backend_selection=self.backend, show_progress=False,
+                )
+                self.assertEqual(documents.shape, (2, 1))
+                self.assertIs(documents[0, 0], corpus[0])
+                self.assertIs(documents[1, 0], corpus[1])
+
+    def test_sequence_subclass_conversion_errors_propagate(self):
+        class ListHook(list):
+            def __array__(self, *args, **kwargs):
+                raise ValueError("sentinel-list")
+
+        class TupleHook(tuple):
+            __array__ = partial(np.array, [[1], [2, 3]], dtype=int)
+
+        class ListRecord(list):
+            pass
+
+        for entry, message in (
+            (ListHook([1]), "sentinel-list"),
+            (TupleHook([1]), "setting an array element"),
+            (ListRecord([TupleHook([1])]), "setting an array element"),
+        ):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, message):
+                self.retriever.retrieve(
+                    self.queries, corpus=[entry, [2, 3], []], k=1,
+                    backend_selection=self.backend, show_progress=False,
+                )
 
     def test_entry_conversion_errors_propagate(self):
         class ArrayBroken:

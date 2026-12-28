@@ -202,8 +202,10 @@ document. With `corpus=[["cat", 1], ["dog", 2]]`, a match for document 0 returns
 whole `["cat", 1]` in one cell. For a list of such entries in memory,
 `documents[0, 0] is corpus[0]` when that document ranks first for query 0.
 Scalar values keep NumPy's usual dtype inference. Ragged lists and tuples
-of plain values also stay intact. If an application object raises an error
-during conversion, retrieval propagates that error, even when the object
+of plain values also stay intact, including ordinary subclasses and
+`namedtuple` records that inherit the built-in sequence behavior.
+This fallback does not cover custom conversion hooks. If an object raises
+an error during conversion, retrieval propagates it even when the object
 is nested inside a document.
 
 Indexing a `JsonlCorpus` with an array of IDs preserves its shape, with one
