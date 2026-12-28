@@ -92,6 +92,31 @@ class TestJsonlCorpusConcurrentReads(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "^seek out of range$"):
                     get_line(path, 0, [-1], file_obj=file, mmap_obj=mapping)
 
+    def test_shared_get_line_accepts_native_integer_offsets(self):
+        import mmap
+        from bm25s.utils.corpus import get_line
+
+        class Offset:
+            def __index__(self):
+                return 0
+
+        class IntOffset(int):
+            def __ge__(self, other):
+                raise AssertionError("offset must be converted before comparisons")
+
+        with tempfile.TemporaryFile() as file:
+            file.write(b"first\nsecond")
+            file.flush()
+            with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as mapping:
+                for offset in (Offset(), IntOffset(0)):
+                    self.assertEqual(get_line(None, 0, [offset], mmap_obj=mapping), "first\n")
+                for offset in (-2**100, 2**100):
+                    with self.assertRaises(OverflowError):
+                        get_line(None, 0, [offset], mmap_obj=mapping)
+                with self.assertRaises(TypeError):
+                    get_line(None, 0, [1.0], mmap_obj=mapping)
+                self.assertEqual(get_line(None, 0, [len(mapping)], mmap_obj=mapping), "")
+
     def test_concurrent_getitem_returns_requested_document(self):
         """Shared-mmap reads must not race on the cursor (issue #203)."""
         import sys

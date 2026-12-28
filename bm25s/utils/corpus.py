@@ -1,6 +1,7 @@
 import logging
 import mmap
 import os
+from operator import index as integer_index
 
 import numpy as np
 
@@ -72,11 +73,13 @@ def load_mmindex(path, encoding="utf-8"):
 
 
 def _read_mapped_line(mmap_obj, start):
-    size = len(mmap_obj)
-    if not 0 <= start <= size:
-        raise ValueError("seek out of range")
+    if type(start) is not int:
+        start = integer_index(start)
+    # mmap.find performs the same native offset conversion as seek.
     newline = mmap_obj.find(b"\n", start)
-    return mmap_obj[start : size if newline == -1 else newline + 1]
+    if start < 0 or (newline == -1 and start > len(mmap_obj)):
+        raise ValueError("seek out of range")
+    return mmap_obj[start : None if newline == -1 else newline + 1]
 
 
 # now we can jump to any line in the file thanks to the index and mmap
@@ -90,8 +93,10 @@ def get_line(
 ) -> str:
     """Read the line at an absolute byte offset without moving a shared cursor.
 
-    An offset outside the mapping raises ValueError. Keep supplied mappings
-    open until readers finish.
+    Offsets must support the integer index protocol. A representable offset
+    outside the mapping raises ValueError, and an oversized integer raises
+    OverflowError. Keep supplied mappings open until readers finish. Without
+    a supplied mapping, this helper seeks on a private mapping.
     """
     if mmap_obj is not None:
         return _read_mapped_line(mmap_obj, mmindex[index]).decode(encoding)
@@ -119,7 +124,7 @@ class JsonlCorpus:
 
     A loaded corpus can be read concurrently. Finish pending reads before
     loading or closing it. Its line index contains byte offsets in the
-    corresponding JSONL file; seeking outside that file raises ValueError.
+    corresponding JSONL file. See get_line for the offset error rules.
 
     Example
     --------
