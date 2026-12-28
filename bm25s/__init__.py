@@ -2,8 +2,9 @@ from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from functools import partial
 
+import io
+import math
 import os
-import pickle
 import stat
 import logging
 from pathlib import Path
@@ -147,7 +148,7 @@ def _open_nonblocking(path, flags):
     return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
 
 
-def _read_saved_array(path, allow_pickle, mmap_mode):
+def _read_saved_array(path, mmap_mode):
     """Read the np.save fallback from the same regular file we checked."""
     with open(path, "rb", opener=_open_nonblocking) as stream:
         info = os.fstat(stream.fileno())
@@ -155,30 +156,38 @@ def _read_saved_array(path, allow_pickle, mmap_mode):
             raise ValueError("Expected a regular file")
         if not info.st_size:
             raise EOFError("Empty array file")
-        if mmap_mode is None:
-            array = np.lib.format.read_array(stream, allow_pickle=allow_pickle)
-            if not isinstance(array, np.ndarray):
-                raise ValueError("Expected a NumPy array")
-            return array
 
-        # np.load with mmap_mode reopens a pathname. Map the open stream instead.
+        # Bound the header before NumPy parses it. Its default 10,000 byte
+        # limit may be checked only after the declared bytes are read.
         version = np.lib.format.read_magic(stream)
         if version == (1, 0):
-            shape, fortran, dtype = np.lib.format.read_array_header_1_0(stream)
+            width, read_header = 2, np.lib.format.read_array_header_1_0
         elif version == (2, 0):
-            shape, fortran, dtype = np.lib.format.read_array_header_2_0(stream)
+            width, read_header = 4, np.lib.format.read_array_header_2_0
         else:
-            raise ValueError(f"Unsupported mapped array version: {version}")
-        if dtype.hasobject:
-            raise ValueError("Cannot memory-map an object array")
+            raise ValueError(f"Unsupported array version: {version}")
+        prefix = stream.read(width)
+        size = int.from_bytes(prefix, "little")
+        if len(prefix) != width or size > 10_000 or size > info.st_size - stream.tell():
+            raise ValueError("Invalid array header length")
+        shape, fortran, dtype = read_header(io.BytesIO(prefix + stream.read(size)))
+        if dtype.kind not in "biufc" or any(dim < 0 for dim in shape):
+            raise ValueError("Expected a numeric index array")
+        count = math.prod(shape)
+        if count * dtype.itemsize > info.st_size - stream.tell():
+            raise ValueError("Incomplete array data")
+
+        order = "F" if fortran else "C"
+        if mmap_mode is None:
+            return np.fromfile(stream, dtype=dtype, count=count).reshape(shape, order=order)
+        # Mapping the stream keeps the same file open across validation and use.
         return np.memmap(
-            stream, mode=mmap_mode, dtype=dtype, offset=stream.tell(),
-            shape=shape, order="F" if fortran else "C",
+            stream, mode=mmap_mode, dtype=dtype, offset=stream.tell(), shape=shape, order=order
         )
 
 
 def _load_array(save_dir: Path, name, *, allow_pickle, mmap_mode=None):
-    """Prefer the requested file, preserving its error if the np.save fallback fails."""
+    """Apply allow_pickle only to the requested file. Invalid numeric fallbacks keep its missing-file error."""
     # Use the filename directly in the common case. Preserve pathlib normalization
     # for path-like arguments, subdirectories and absolute paths.
     if isinstance(name, str) and name not in ("", ".", "..") and os.path.basename(name) == name:
@@ -199,8 +208,8 @@ def _load_array(save_dir: Path, name, *, allow_pickle, mmap_mode=None):
         if not fallback_allowed:
             raise
         try:
-            return _read_saved_array(path + ".npy", allow_pickle, mmap_mode)
-        except (OSError, ValueError, EOFError, pickle.UnpicklingError) as exc:
+            return _read_saved_array(path + ".npy", mmap_mode)
+        except (OSError, ValueError, EOFError, OverflowError) as exc:
             raise missing from exc
 
 
@@ -1178,8 +1187,9 @@ class BM25:
             The name of the file that contains the data array.
             If the exact file is missing, its name is also tried with .npy appended
             unless it already ends in .npy. All array fallbacks require a regular
-            file written by np.save. Missing or invalid fallbacks raise the original
-            FileNotFoundError. Mapped fallbacks support non-object NPY v1 and v2.
+            numeric NPY v1 or v2 file with a header of at most 10,000 bytes.
+            Missing or invalid fallbacks raise the original FileNotFoundError.
+            Only an exact filename can use allow_pickle=True.
 
         indices_name : str
             The name of the file that contains the indices array.
@@ -1250,8 +1260,9 @@ class BM25:
             The name of the file that contains the data array.
             If the exact file is missing, its name is also tried with .npy appended
             unless it already ends in .npy. All array fallbacks require a regular
-            file written by np.save. Missing or invalid fallbacks raise the original
-            FileNotFoundError. Mapped fallbacks support non-object NPY v1 and v2.
+            numeric NPY v1 or v2 file with a header of at most 10,000 bytes.
+            Missing or invalid fallbacks raise the original FileNotFoundError.
+            Only an exact filename can use allow_pickle=True.
 
         indices_name : str
             The name of the file that contains the indices array.

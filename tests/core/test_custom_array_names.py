@@ -87,6 +87,37 @@ class TestCustomArrayNames(unittest.TestCase):
                             )
                         self.assertEqual(error.exception.filename, str(root / name))
 
+    def test_object_array_requires_an_explicit_filename(self):
+        retriever = BM25(backend="numpy")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            np.save(root / "scores", np.array([1.0], dtype=object))
+            np.save(root / "indices.csc.index.npy", [0])
+            np.save(root / "indptr.csc.index.npy", [0, 1])
+            for mmap in (False, True):
+                with self.assertRaises(FileNotFoundError) as error:
+                    retriever.load_scores(root, data_name="scores", allow_pickle=True, mmap=mmap)
+                self.assertEqual(error.exception.filename, str(root / "scores"))
+            retriever.load_scores(root, data_name="scores.npy", allow_pickle=True)
+            self.assertEqual(retriever.scores["data"].dtype, np.dtype(object))
+
+    def test_incomplete_saved_arrays_preserve_the_requested_filename(self):
+        retriever = BM25(backend="numpy")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "scores.npy"
+            for version in ((1, 0), (2, 0)):
+                with path.open("wb") as output:
+                    np.lib.format.write_array(output, np.arange(4), version=version)
+                saved = path.read_bytes()
+                for length in (9, 20, len(saved) - 1):
+                    path.write_bytes(saved[:length])
+                    for mmap in (False, True):
+                        with self.subTest(version=version, length=length, mmap=mmap):
+                            with self.assertRaises(FileNotFoundError) as error:
+                                retriever.load_scores(root, data_name="scores", mmap=mmap)
+                            self.assertEqual(error.exception.filename, str(root / "scores"))
+
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires named pipes")
     def test_fallback_skips_named_pipes(self):
         retriever = BM25(backend="numpy")
