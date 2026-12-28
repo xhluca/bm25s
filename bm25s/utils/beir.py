@@ -33,20 +33,17 @@ def postprocess_results_for_eval(results, scores, query_ids):
     Given the queried results and scores output by BM25S, postprocess them
     to be compatible with BEIR evaluation functions.
     query_ids is a list of query ids in the same order as the results.
+    If several passages share a document ID, keep its highest score for
+    each query, regardless of the order in which the passages were returned.
     """
-
-    results_record = [
-        {"id": qid, "hits": results[i], "scores": list(scores[i])}
-        for i, qid in enumerate(query_ids)
-    ]
-
-    result_dict_for_eval = {
-        res["id"]: {
-            docid: float(score) for docid, score in zip(res["hits"], res["scores"])
-        }
-        for res in results_record
-    }
-
+    result_dict_for_eval = {}
+    for i, qid in enumerate(query_ids):
+        hits = {}
+        for docid, score in zip(results[i], scores[i]):
+            score = float(score)
+            if docid not in hits or score > hits[docid]:
+                hits[docid] = score
+        result_dict_for_eval[qid] = hits
     return result_dict_for_eval
 
 

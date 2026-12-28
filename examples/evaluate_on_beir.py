@@ -26,28 +26,9 @@ from bm25s.utils.benchmark import get_max_memory_usage, Timer
 from bm25s.utils.beir import (
     BASE_URL,
     clean_results_keys,
+    postprocess_results_for_eval,
 )
 
-def postprocess_results_for_eval(results, scores, query_ids):
-    """
-    Given the queried results and scores output by BM25S, postprocess them
-    to be compatible with BEIR evaluation functions.
-    query_ids is a list of query ids in the same order as the results.
-    """
-
-    results_record = [
-        {"id": qid, "hits": results[i], "scores": list(scores[i])}
-        for i, qid in enumerate(query_ids)
-    ]
-
-    result_dict_for_eval = {
-        res["id"]: {
-            docid: float(score) for docid, score in zip(res["hits"], res["scores"])
-        }
-        for res in results_record
-    }
-
-    return result_dict_for_eval
 
 def run_benchmark(dataset, save_dir="datasets"):
     #### Download dataset and unzip the dataset

@@ -2,7 +2,22 @@ import os
 import tempfile
 import unittest
 
-from bm25s.utils.beir import load_qrels
+from bm25s.utils.beir import load_qrels, postprocess_results_for_eval
+
+
+class TestPostprocessResults(unittest.TestCase):
+    def test_keeps_best_passage_score_per_document_and_query(self):
+        results = postprocess_results_for_eval(
+            results=[["a", "b", "a"], ["a", "a", "b"]],
+            scores=[[9, 5, 1], [-4, -2, -3]],
+            query_ids=["q1", "q2"],
+        )
+
+        self.assertEqual(
+            results,
+            {"q1": {"a": 9.0, "b": 5.0}, "q2": {"a": -2.0, "b": -3.0}},
+        )
+        self.assertIsInstance(results["q1"]["a"], float)
 
 
 class TestLoadQrels(unittest.TestCase):
