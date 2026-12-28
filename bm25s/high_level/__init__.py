@@ -191,7 +191,8 @@ def load(path, document_column=None):
     Returns
     -------
     List[str]
-        A list of strings representing the documents.
+        A list of strings representing the documents. Empty or header-less CSV
+        files return an empty list.
     """
 
     path = Path(path)
@@ -239,7 +240,7 @@ def load(path, document_column=None):
                 if reader.fieldnames:
                     document_column = reader.fieldnames[0]
                 else:
-                    return BM25Search(corpus=[])
+                    return documents
 
             for row in reader:
                 if document_column in row:
