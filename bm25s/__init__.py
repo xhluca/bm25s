@@ -141,19 +141,31 @@ def _is_tuple_of_list_of_tokens(obj):
 
 
 def _load_array(save_dir: Path, name, *, allow_pickle, mmap_mode=None):
-    """Prefer the requested file and only fall back to an existing np.save output."""
-    path = save_dir / name
+    """Prefer the requested file, preserving its error if the np.save fallback fails."""
+    # Use the filename directly in the common case. Preserve pathlib normalization
+    # for path-like arguments, subdirectories and absolute paths.
+    if isinstance(name, str) and name not in ("", ".", "..") and os.path.basename(name) == name:
+        path = os.path.join(save_dir, name)
+        fallback_allowed = not name.endswith(".npy")
+    else:
+        requested = save_dir / name
+        path = os.fspath(requested)
+        fallback_allowed = (
+            requested != save_dir
+            and requested.name not in ("", "..")
+            and not requested.name.endswith(".npy")
+        )
     try:
         return np.load(path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
-    except FileNotFoundError:
+    except FileNotFoundError as missing:
         # A blank name denotes the directory itself, not a sibling named <dir>.npy.
-        if path == save_dir or path.name.endswith(".npy") or path.name in ("", ".."):
+        if not fallback_allowed:
             raise
-        fallback = os.fspath(path) + ".npy"
-        # os.path.isfile also handles names that exceed NAME_MAX after appending .npy.
-        if not os.path.isfile(fallback):
-            raise
-    return np.load(fallback, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
+        # Let NumPy open the path directly, including for memory-mapped arrays.
+        try:
+            return np.load(path + ".npy", allow_pickle=allow_pickle, mmap_mode=mmap_mode)
+        except (OSError, ValueError, EOFError) as exc:
+            raise missing from exc
 
 
 class BM25:

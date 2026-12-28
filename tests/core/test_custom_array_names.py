@@ -50,6 +50,24 @@ class TestCustomArrayNames(unittest.TestCase):
                         retriever.load_scores(directory, data_name=name)
                     self.assertEqual(error.exception.filename, str(Path(directory) / name))
 
+    def test_corrupt_fallback_reports_the_requested_name(self):
+        retriever = BM25(method="bm25+", backend="numpy")
+        retriever.index([["cat"], ["dog"]], show_progress=False)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            retriever.save(root)
+            (root / "broken.npy").write_bytes(b"invalid array")
+            for mmap in (False, True):
+                with self.subTest(mmap=mmap):
+                    with self.assertRaises(FileNotFoundError) as error:
+                        retriever.load_scores(root, data_name="broken", mmap=mmap)
+                    self.assertEqual(error.exception.filename, str(root / "broken"))
+                    with self.assertRaisesRegex(FileNotFoundError, "Non-occurrence array"):
+                        BM25.load(root, nnoc_name="broken", load_corpus=False, mmap=mmap)
+                    # An exact match is authoritative, even if corrupt.
+                    with self.assertRaises(ValueError):
+                        retriever.load_scores(root, data_name="broken.npy", mmap=mmap)
+
     def test_empty_array_name_does_not_load_a_sibling_of_the_directory(self):
         retriever = BM25(method="bm25+", backend="numpy")
         retriever.index([["cat"], ["dog"]], show_progress=False)

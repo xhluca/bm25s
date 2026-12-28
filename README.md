@@ -164,6 +164,12 @@ use the same names when saving and loading. For example, `data_name="scores"`
 writes `scores.npy` with NumPy. Loading tries `scores` first, then `scores.npy`
 if the exact file is missing. Names ending in `.npy` are used as given.
 
+Both `load_scores` and `load` follow this rule for score arrays, including
+memory-mapped loads. `load` also applies it to the non-occurrence array.
+Trying a second name costs an extra lookup when the requested file is missing.
+If the fallback is missing, unreadable or corrupt, the error names the original
+request. Errors from an existing exact file are reported directly.
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass
