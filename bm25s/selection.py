@@ -15,6 +15,8 @@ else:
 
 def _topk_numpy(query_scores, k, sorted):
     query_scores = np.asarray(query_scores)
+    if query_scores.ndim != 1:
+        raise ValueError("query_scores must be one-dimensional")
     n = len(query_scores)
     k = min(int(k) if isinstance(k, np.bool_) else index(k), n)
     if k == 0:

@@ -36,6 +36,13 @@ class TestTopKSingleQuery(unittest.TestCase):
                     np.testing.assert_array_equal(indices, expected[:k])
                     np.testing.assert_array_equal(values, scores[expected[:k]])
 
+    def test_numpy_requires_one_dimensional_scores(self):
+        for shape in ((), (2, 2), (2, 2, 2)):
+            for ordered in (False, True):
+                with self.subTest(shape=shape, ordered=ordered):
+                    with self.assertRaisesRegex(ValueError, "^query_scores must be one-dimensional$"):
+                        topk(np.zeros(shape), 1, backend="numpy", sorted=ordered)
+
     def test_rejects_non_integer_k_before_clamping(self):
         for k in (1.5, np.float64(2), np.inf):
             with self.subTest(k=k), self.assertRaises(TypeError):
