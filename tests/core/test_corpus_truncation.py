@@ -1,3 +1,5 @@
+import errno
+import mmap
 import os
 import tempfile
 import unittest
@@ -5,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import bm25s
-from bm25s.utils.corpus import JsonlCorpus, change_extension, load_mmindex
+from bm25s.utils.corpus import JsonlCorpus, change_extension, load_mmindex, save_mmindex
 
 
 class TestCorpusTruncation(unittest.TestCase):
@@ -174,6 +176,65 @@ class TestIndexRefresh(unittest.TestCase):
         self.corpus.load()
         self.assertEqual(self.index.stat().st_mode, mode)
         self.assertEqual(load_mmindex(self.path), [0])
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix file links")
+    def test_direct_save_and_refresh_share_hardlink_lock(self):
+        other = self.path.with_name("other.jsonl")
+        os.link(self.index, other.with_suffix(".mmindex.json"))
+        from bm25s.utils import corpus
+
+        with patch.object(corpus, "_lock_shared_index", wraps=corpus._lock_shared_index) as lock:
+            self.corpus.load()
+            save_mmindex([0, 999], other)
+        self.assertEqual([call.kwargs["writing"] for call in lock.call_args_list], [True, True])
+        self.assertTrue(self.index.samefile(other.with_suffix(".mmindex.json")))
+        self.assertEqual(load_mmindex(self.path), [0, 999])
+        self.assertEqual(load_mmindex(other), [0, 999])
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix file links")
+    def test_failed_rollback_truncates_partial_tail(self):
+        os.link(self.index, self.path.with_name("alias.json"))
+        self.path.write_text('{"id":1}\n{"id":2}\n{"id":3}\n')
+        original_open = open
+
+        def short_write(file, mode, **kwargs):
+            stream = original_open(file, mode, **kwargs)
+            if mode == "r+b":
+                write = stream.write
+
+                def fail(data):
+                    write(data[:5])
+                    raise OSError(errno.ENOSPC, "disk full")
+
+                stream.write = fail
+            return stream
+
+        with patch("bm25s.utils.corpus.open", side_effect=short_write):
+            with self.assertRaises(OSError):
+                self.corpus.load()
+        self.assertEqual(load_mmindex(self.path), [])
+        reopened = JsonlCorpus(self.path, show_progress=False, verbosity=0)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened[2], {"id": 3})
+
+    @unittest.skipUnless(os.name == "posix", "requires replacing a mapped file")
+    def test_rebuild_uses_open_corpus_handle(self):
+        replacement = self.path.with_name("new.jsonl")
+        replacement.write_text('{"id":2}\n{"id":3}\n')
+        original_mmap = mmap.mmap
+
+        def replace_after_mapping(*args, **kwargs):
+            mapped = original_mmap(*args, **kwargs)
+            replacement.replace(self.path)
+            return mapped
+
+        with patch("bm25s.utils.corpus.mmap.mmap", side_effect=replace_after_mapping):
+            self.corpus.load()
+        self.assertEqual(len(self.corpus), 1)
+        self.assertEqual(self.corpus[0], {"id": 1})
+        with self.assertRaises(IndexError):
+            self.corpus[1]
+        self.assertEqual(load_mmindex(self.path), [])
 
     def test_readers_see_the_previous_index_until_the_new_one_is_ready(self):
         def serialize(offsets):

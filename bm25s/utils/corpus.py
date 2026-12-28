@@ -2,7 +2,7 @@ import logging
 import mmap
 import os
 import stat
-import tempfile
+import uuid
 
 import numpy as np
 
@@ -33,37 +33,45 @@ def change_extension(path, new_extension):
 
 
 def find_newline_positions(path, show_progress=True, leave_progress=True, encoding="utf-8"):
-    path = str(path)
+    with open(str(path), "r", encoding=encoding) as file:
+        return _line_offsets(file, show_progress, leave_progress)
+
+
+def _line_offsets(file, show_progress=False, leave_progress=True):
     indexes = []
-    with open(path, "r", encoding=encoding) as f:
-        indexes.append(f.tell())
+    pbar = None
+    if show_progress:
         pbar = tqdm(
-            total=os.path.getsize(path),
+            total=os.fstat(file.fileno()).st_size,
             desc="Finding newlines for mmindex",
             unit="B",
             unit_scale=True,
-            disable=not show_progress,
             leave=leave_progress,
         )
-
-        while f.readline():
-            t = f.tell()
-            indexes.append(t)
-        
+    try:
+        start = file.tell()
+        while file.readline():
+            indexes.append(start)
+            start = file.tell()
             if pbar is not None:
-                pbar.update(t - indexes[-2])
-        
+                pbar.update(start - indexes[-1])
+        return indexes
+    finally:
         if pbar is not None:
             pbar.close()
 
-    return indexes[:-1]
-
 
 def save_mmindex(indexes, path, encoding="utf-8"):
-    path = str(path)
+    """Write offsets, taking the refresh lock before modifying a shared index."""
     index_file = change_extension(path, ".mmindex.json")
-    with open(index_file, "w", encoding=encoding) as f:
-        f.write(json_functions.dumps(indexes))
+    payload = json_functions.dumps(indexes).encode(encoding)
+    # Opening with "w" would truncate the file before we could lock it.
+    fd = os.open(index_file, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o666)
+    with os.fdopen(fd, "wb") as output:
+        if os.fstat(fd).st_nlink > 1:
+            _lock_shared_index(output, writing=True)
+        output.write(payload)
+        output.truncate()
 
 
 def _lock_shared_index(file, *, writing):
@@ -83,7 +91,7 @@ def _replace_mmindex(indexes, path, encoding):
     index_file = change_extension(path, ".mmindex.json")
     payload = json_functions.dumps(indexes).encode(encoding)
     try:
-        current = open(index_file, "r+b")
+        current = open(index_file, "r+b", buffering=0)
     except FileNotFoundError:
         mode = None
     else:
@@ -95,28 +103,34 @@ def _replace_mmindex(indexes, path, encoding):
                 previous = current.read()
                 current.seek(0)
                 try:
-                    current.write(payload)
+                    if current.write(payload) != len(payload):
+                        raise OSError("Short index write")
                     current.truncate()
-                    current.flush()
                 except OSError:
                     current.seek(0)
-                    current.write(previous)
-                    current.truncate()
-                    current.flush()
+                    try:
+                        current.write(previous)
+                    finally:
+                        # A failed restore can still have written the entire old
+                        # index. Never leave a suffix from the longer new one.
+                        current.truncate(len(previous))
                     raise
                 return
             mode = stat.S_IMODE(info.st_mode)
 
-    target = os.path.realpath(index_file)
+    target = os.path.realpath(index_file) if os.path.islink(index_file) else index_file
+    tmp = os.path.join(os.path.dirname(target), f".mmindex-{uuid.uuid4().hex}")
     try:
-        # A new file inside a private directory honors the same umask as save_mmindex.
-        with tempfile.TemporaryDirectory(dir=os.path.dirname(target)) as directory:
-            tmp = os.path.join(directory, "index")
-            with open(tmp, "xb") as output:
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666 if mode is None else 0o600)
+        try:
+            with os.fdopen(fd, "wb") as output:
                 output.write(payload)
             if mode is not None:
                 os.chmod(tmp, mode)
             os.replace(tmp, target)
+        except BaseException:
+            os.unlink(tmp)
+            raise
     except OSError as exc:
         if exc.filename is not None:
             exc.filename = index_file
@@ -282,15 +296,21 @@ class JsonlCorpus:
         the index. With save_index=True (the default), this also writes the updated index
         to disk. Set save_index=False for a memory-only rebuild, which is also
         the default for older objects without this attribute. Regular indexes
-        and symlink targets are replaced atomically. Hard links are updated
-        in place under a file lock. After a failed refresh, fix the cause and
-        call load() again to retry.
+        and symlink targets are replaced atomically on refresh. Hard links
+        are updated in place under the same lock as save_mmindex. Restoration
+        on a write error is best effort. Fix the error and retry load() on
+        this object. A damaged index must be rebuilt before opening a new one.
+
+        Rebuilding scans the mapped file's handle. If its path has already
+        changed at the save check, offsets stay in memory. Reopen a new
+        JsonlCorpus with a fresh index after replacing a populated file.
         """
         self.close()  # close any existing file and mmap objects
 
         self.file_obj = open(self.path, "r", encoding=self.encoding)
         try:
-            if os.fstat(self.file_obj.fileno()).st_size == 0:
+            snapshot = os.fstat(self.file_obj.fileno())
+            if snapshot.st_size == 0:
                 # A nonempty index means the file was truncated after indexing.
                 if len(self.mmindex) != 0:
                     raise ValueError("empty corpus file has a nonempty line index")
@@ -298,11 +318,9 @@ class JsonlCorpus:
             else:
                 self.mmap_obj = mmap.mmap(self.file_obj.fileno(), 0, access=mmap.ACCESS_READ)
                 if isinstance(self.mmindex, list) and not self.mmindex:
-                    offsets = find_newline_positions(
-                        self.path, show_progress=False, encoding=self.encoding
-                    )
+                    offsets = _line_offsets(self.file_obj)
                     # Objects saved before save_index was introduced stay memory-only.
-                    if getattr(self, "save_index", False):
+                    if getattr(self, "save_index", False) and os.path.samestat(snapshot, os.stat(self.path)):
                         _replace_mmindex(offsets, self.path, self.encoding)
                     self.mmindex = offsets
         except BaseException:

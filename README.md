@@ -205,11 +205,17 @@ Older objects without a `save_index` attribute rebuild in memory only.
 Changes to an already populated corpus are not detected.
 
 A refresh atomically replaces a regular index or the target of a symbolic link.
-Hard-linked indexes share one file, so a refresh writes in place under a lock.
-Use `load_mmindex` to read these indexes while a refresh is running. External
-readers that ignore the lock can see an incomplete write. Prefer independent
-index files if you need atomic replacement even when a writer crashes.
-After a failed refresh, correct the problem and call `load()` again.
+A hard-linked index is updated in place. Refreshes, direct `save_mmindex`
+writes and `load_mmindex` reads share a file lock for these links. A refresh
+tries to restore the old bytes on failure. A crash, failed restoration or
+a reader ignoring the lock can still expose incomplete data. After a failed
+refresh, correct the problem and retry `load()` on the same object. Rebuild
+a damaged index before constructing another reader.
+
+The scan uses the same open file as the mapping. If the corpus path points to
+a different file at the save check, the offsets stay in memory. Coordinate
+corpus replacements with readers and writers: the check and publication are
+separate operations. After replacement, rebuild the index and open a new reader.
 
 For an example that shows how to quickly index a 2M-documents corpus (Natural Questions), check out [`examples/index_nq.py`](examples/index_nq.py).
 
