@@ -2,6 +2,8 @@ import logging
 import mmap
 import os
 import stat
+import tempfile
+import errno
 import uuid
 
 import numpy as np
@@ -61,16 +63,32 @@ def _line_offsets(file, show_progress=False, leave_progress=True):
             pbar.close()
 
 
+def _open_index(path, flags):
+    # Validate the open descriptor before a writer can truncate anything.
+    flags = (flags & ~os.O_TRUNC) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags, 0o666)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "Expected a regular index file", path)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _write_index(output, payload):
+    if output.write(payload) != len(payload):
+        raise OSError("Short index write")
+
+
 def save_mmindex(indexes, path, encoding="utf-8"):
     """Write offsets, taking the refresh lock before modifying a shared index."""
     index_file = change_extension(path, ".mmindex.json")
     payload = json_functions.dumps(indexes).encode(encoding)
-    # Opening with "w" would truncate the file before we could lock it.
-    fd = os.open(index_file, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o666)
-    with os.fdopen(fd, "wb") as output:
-        if os.fstat(fd).st_nlink > 1:
+    with open(index_file, "wb", opener=_open_index) as output:
+        if os.fstat(output.fileno()).st_nlink > 1:
             _lock_shared_index(output, writing=True)
-        output.write(payload)
+        _write_index(output, payload)
         output.truncate()
 
 
@@ -86,12 +104,43 @@ def _lock_shared_index(file, *, writing):
         fcntl.flock(file, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
 
 
+def _refresh_shared_index(current, payload):
+    """Keep a recoverable copy while updating all names of the same inode."""
+    _lock_shared_index(current, writing=True)
+    previous = current.read()
+    fd, backup = tempfile.mkstemp(dir=os.path.dirname(current.name), prefix=".mmindex-backup-")
+    keep_backup = False
+    try:
+        with os.fdopen(fd, "wb") as output:
+            _write_index(output, previous)
+        current.seek(0)
+        try:
+            _write_index(current, payload)
+            current.truncate()
+        except OSError:
+            try:
+                current.seek(0)
+                if os.write(current.fileno(), previous) != len(previous):
+                    raise OSError("Short index restore")
+                current.truncate(len(previous))
+                current.seek(0)
+                if current.read() != previous:
+                    raise OSError("Index restore verification failed")
+            except OSError as exc:
+                keep_backup = True
+                raise OSError(f"Index restore failed. Original index saved at {backup}") from exc
+            raise
+    finally:
+        if not keep_backup:
+            os.unlink(backup)
+
+
 def _replace_mmindex(indexes, path, encoding):
     """Refresh the index without replacing a link or detaching its other names."""
     index_file = change_extension(path, ".mmindex.json")
     payload = json_functions.dumps(indexes).encode(encoding)
     try:
-        current = open(index_file, "r+b", buffering=0)
+        current = open(index_file, "r+b", buffering=0, opener=_open_index)
     except FileNotFoundError:
         mode = None
     else:
@@ -99,22 +148,7 @@ def _replace_mmindex(indexes, path, encoding):
             info = os.fstat(current.fileno())
             if info.st_nlink > 1:
                 # Replacing one hard link would strand the others on the empty index.
-                _lock_shared_index(current, writing=True)
-                previous = current.read()
-                current.seek(0)
-                try:
-                    if current.write(payload) != len(payload):
-                        raise OSError("Short index write")
-                    current.truncate()
-                except OSError:
-                    current.seek(0)
-                    try:
-                        current.write(previous)
-                    finally:
-                        # A failed restore can still have written the entire old
-                        # index. Never leave a suffix from the longer new one.
-                        current.truncate(len(previous))
-                    raise
+                _refresh_shared_index(current, payload)
                 return
             mode = stat.S_IMODE(info.st_mode)
 
@@ -124,7 +158,7 @@ def _replace_mmindex(indexes, path, encoding):
         fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666 if mode is None else 0o600)
         try:
             with os.fdopen(fd, "wb") as output:
-                output.write(payload)
+                _write_index(output, payload)
             if mode is not None:
                 os.chmod(tmp, mode)
             os.replace(tmp, target)
@@ -140,7 +174,7 @@ def _replace_mmindex(indexes, path, encoding):
 def load_mmindex(path, encoding="utf-8"):
     path = str(path)
     index_file = change_extension(path, ".mmindex.json")
-    with open(index_file, "r", encoding=encoding) as f:
+    with open(index_file, "r", encoding=encoding, opener=_open_index) as f:
         if os.fstat(f.fileno()).st_nlink > 1:
             _lock_shared_index(f, writing=False)
         return json_functions.loads(f.read())
@@ -296,10 +330,11 @@ class JsonlCorpus:
         the index. With save_index=True (the default), this also writes the updated index
         to disk. Set save_index=False for a memory-only rebuild, which is also
         the default for older objects without this attribute. Regular indexes
-        and symlink targets are replaced atomically on refresh. Hard links
-        are updated in place under the same lock as save_mmindex. Restoration
-        on a write error is best effort. Fix the error and retry load() on
-        this object. A damaged index must be rebuilt before opening a new one.
+        and symlink targets retain their mode bits on atomic replacement.
+        Only regular index files are supported. Hard links are updated in place
+        under the same lock as save_mmindex, with a backup in the index directory.
+        If restoration fails, the exception names the backup. Restore it before
+        opening another reader. Fix the error and retry load() on this object.
 
         Rebuilding scans the mapped file's handle. If its path has already
         changed at the save check, offsets stay in memory. Reopen a new

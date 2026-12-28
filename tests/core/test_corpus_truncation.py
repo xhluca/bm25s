@@ -217,6 +217,62 @@ class TestIndexRefresh(unittest.TestCase):
         self.addCleanup(reopened.close)
         self.assertEqual(reopened[2], {"id": 3})
 
+    def test_regular_short_write_preserves_old_index(self):
+        self.path.write_text('{"id":1}\n' * 4)
+        original = os.fdopen
+
+        def short_output(fd, *args, **kwargs):
+            stream = original(fd, *args, **kwargs)
+            write = stream.write
+            stream.write = lambda data: write(data[:5])
+            return stream
+
+        with patch("bm25s.utils.corpus.os.fdopen", side_effect=short_output):
+            with self.assertRaises(OSError):
+                self.corpus.load()
+        self.assertEqual(load_mmindex(self.path), [])
+        self.assertEqual(set(self.path.parent.iterdir()), {self.path, self.index})
+        self.corpus.load()
+        self.assertEqual(len(self.corpus), 4)
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix file links")
+    def test_failed_restore_retains_a_verified_backup(self):
+        alias = self.path.with_name("alias.json")
+        os.link(self.index, alias)
+        self.path.write_text('{"id":1}\n' * 4)
+        original = open
+        write = os.write
+
+        def short_update(file, mode, **kwargs):
+            stream = original(file, mode, **kwargs)
+            if mode == "r+b":
+                stream.write = lambda data: write(stream.fileno(), data[:5])
+            return stream
+
+        for size in (0, 2):
+            with self.subTest(size=size):
+                save_mmindex([0], self.path)
+                previous = self.index.read_bytes()
+                with patch("bm25s.utils.corpus.open", side_effect=short_update):
+                    with patch("os.write", side_effect=lambda fd, data: write(fd, data[:size])):
+                        with self.assertRaises(OSError) as error:
+                            self.corpus.load()
+                backup, = self.path.parent.glob(".mmindex-backup-*")
+                self.assertIn(str(backup), str(error.exception))
+                self.assertEqual(backup.read_bytes(), previous)
+                self.index.write_bytes(backup.read_bytes())
+                backup.unlink()
+                self.assertTrue(self.index.samefile(alias))
+                self.assertEqual(load_mmindex(self.path), [0])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires named pipes")
+    def test_refresh_rejects_a_nonregular_index(self):
+        self.index.unlink()
+        os.mkfifo(self.index)
+        with self.assertRaises(OSError):
+            self.corpus.load()
+        self.assertTrue(self.index.is_fifo())
+
     @unittest.skipUnless(os.name == "posix", "requires replacing a mapped file")
     def test_rebuild_uses_open_corpus_handle(self):
         replacement = self.path.with_name("new.jsonl")
