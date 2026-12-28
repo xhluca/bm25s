@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from bm25s.utils.beir import load_corpus, load_jsonl, load_qrels, load_queries
 
@@ -68,6 +69,12 @@ class TestBeirJsonlLoaders(unittest.TestCase):
         key = BadComparison("metadata")
         with self.assertRaises(KeyError) as error:
             self.load_records('{"metadata":{}}', remove=[key], return_dict=False)
+        self.assertIs(error.exception.args[0], key)
+
+    def test_load_jsonl_keeps_missing_key_error_for_string_proxy(self):
+        key = Mock(spec=str)
+        with self.assertRaises(KeyError) as error:
+            self.load_records("{}", remove=[key], return_dict=False)
         self.assertIs(error.exception.args[0], key)
 
     def test_load_jsonl_checks_other_removal_keys_only_once(self):

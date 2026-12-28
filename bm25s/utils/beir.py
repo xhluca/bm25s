@@ -272,7 +272,7 @@ def load_jsonl(
                     # Check absence directly so errors from key methods propagate.
                     if (
                         isinstance(line, dict)
-                        and isinstance(key, str)
+                        and issubclass(type(key), str)
                         and str.__eq__(key, "metadata")
                         and "metadata" not in line
                         and key not in line
