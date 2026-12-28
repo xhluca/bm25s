@@ -991,10 +991,13 @@ class BM25:
         the indices array, the indptr array, the vocab dictionary, and the parameters.
 
         If the index was loaded with ``mmap=True``, it still reads its files from disk.
-        Saving over those files replaces them instead of overwriting them, which needs a
-        writable directory and temporary disk space for the new copy. ``PermissionError``
-        is raised if permissions do not allow this. All other files are overwritten in
-        place, including files that are only mapped by another ``BM25`` object or process.
+        Saving over those files replaces them through a temporary directory on the same
+        filesystem instead of overwriting them, which needs a writable directory and
+        temporary disk space for the new copy. File modes are preserved, but replacement
+        breaks hard links to the replaced file. ``PermissionError`` is raised if
+        permissions do not allow this. All other files are overwritten in place, including
+        files that are only mapped by another ``BM25`` object or process. Direct and
+        protected writes can have different I/O costs.
 
         If saving fails partway (for example, because a corpus entry cannot be serialized
         to JSON), some files may already have been written to `save_dir`. Do not use that
@@ -1070,10 +1073,13 @@ class BM25:
             (indptr_name, "indptr"),
         ):
             path = save_dir / name
-            if mapped and not str(path).endswith(".npy"):
-                path = Path(str(path) + ".npy")
-            with _save_path(path, mapped) as target:
-                np.save(target, self.scores[key], allow_pickle=allow_pickle)
+            if mapped:
+                if not str(path).endswith(".npy"):
+                    path = Path(str(path) + ".npy")
+                with _save_path(path, mapped) as target:
+                    np.save(target, self.scores[key], allow_pickle=allow_pickle)
+            else:
+                np.save(path, self.scores[key], allow_pickle=allow_pickle)
 
         # save nonoccurrence array if it exists
         if self.nonoccurrence_array is not None:

@@ -387,7 +387,7 @@ For an example of how to use retrieve using the `mmap=True` mode, check out [`ex
 
 #### Saving a memory-mapped index
 
-You can save a memory-mapped index back to the directory it was loaded from. Files that the index is still reading are replaced instead of overwritten, which needs a writable directory and temporary disk space for the new copy. Files that are only mapped by another `BM25` object or process are overwritten in place, so save to a new directory if something else is still reading them.
+You can save a memory-mapped index back to the directory it was loaded from. Files that the index is still reading are replaced through a temporary directory on the same filesystem instead of overwritten, which needs a writable directory and temporary disk space for the new copy. File modes are preserved, but replacement breaks hard links to the replaced file. Files that are only mapped by another `BM25` object or process are overwritten in place, so save to a new directory if something else is still reading them. Direct and protected writes can have different I/O costs. Files are replaced one at a time, so a failed save can leave some files updated and others not.
 
 
 ## Tokenization
