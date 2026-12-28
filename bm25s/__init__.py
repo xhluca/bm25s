@@ -971,6 +971,9 @@ class BM25:
             Corpus entries to save to the `corpus` file. String entries are saved as
             dictionaries with ``id`` and ``text`` fields. Dictionaries, lists, and
             tuples are saved as provided, so dictionary keys are user-defined.
+            If neither ``corpus`` nor ``self.corpus`` is set, an existing corpus
+            file is left in place and a warning is logged. Save the matching
+            corpus or use a new directory if the document order has changed.
 
         corpus_name : str
             The name of the file that will contain the corpus.
@@ -1052,6 +1055,14 @@ class BM25:
             json.dump(params, f, indent=4)
 
         corpus = corpus if corpus is not None else self.corpus
+
+        if corpus is None and corpus_name is not None and (save_dir / corpus_name).is_file():
+            logger.warning(
+                "Saving the index without a corpus leaves %s in place. "
+                "Loading with load_corpus=True may return documents from a previous "
+                "index. Save the matching corpus or use a new directory.",
+                save_dir / corpus_name,
+            )
 
         if corpus is not None:
             with open(save_dir / corpus_name, "wt", encoding="utf-8") as f:
