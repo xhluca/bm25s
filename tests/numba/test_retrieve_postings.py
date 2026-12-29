@@ -4,6 +4,17 @@ from unittest.mock import patch
 import numpy as np
 
 import bm25s
+from bm25s.numba._postings import _compile_postings
+
+
+class TestPostingsCache(unittest.TestCase):
+    def test_kernel_runs_without_a_cache_locator(self):
+        def identity(value):
+            return value
+
+        # A missing source path exercises Numba's no-locator error even as root.
+        identity.__code__ = identity.__code__.replace(co_filename="<in-memory>")
+        self.assertEqual(_compile_postings(identity)(42), 42)
 
 
 class TestPostingsRetrieval(unittest.TestCase):

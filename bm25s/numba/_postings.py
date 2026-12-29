@@ -6,6 +6,17 @@ from numba import njit
 from .selection import _numba_sorted_top_k, heap_push, sift_up
 
 
+def _compile_postings(func):
+    """Reuse compiled kernels across processes when Numba can cache them."""
+    try:
+        return njit(nogil=True, cache=True)(func)
+    except RuntimeError as exc:
+        # A read-only install with no writable user cache must still import.
+        if "no locator available" not in str(exc):
+            raise
+        return njit(nogil=True)(func)
+
+
 def _try_postings(flat, pointers, k, sorted, data, indptr, indices, num_docs):
     if num_docs >= 2**31 or not 0 < k <= 1024 or len(flat) > 65_536:
         return None
@@ -46,7 +57,7 @@ def _try_postings(flat, pointers, k, sorted, data, indptr, indices, num_docs):
     )
 
 
-@njit(nogil=True)
+@_compile_postings
 def _shared_batch(begin, end, tokens, starts, ends, pointers, k, sorted, data, indices, n, width):
     """Score one tile at a time and keep the same document order as the full scan."""
     queries = len(pointers) - 1
@@ -120,7 +131,7 @@ def _shared_batch(begin, end, tokens, starts, ends, pointers, k, sorted, data, i
     return values, docs
 
 
-@njit(nogil=True)
+@_compile_postings
 def _sparse_batch(flat, pointers, k, sorted, data, indptr, indices, n):
     """Merge postings in document and query order before calling the usual top-k selector."""
     # A compact row needs at most one entry per hit plus the first k documents.
