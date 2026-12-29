@@ -1,3 +1,8 @@
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -5,6 +10,7 @@ import numpy as np
 
 import bm25s
 from bm25s.numba._postings import _compile_postings
+from bm25s.numba.retrieve_utils import _retrieve_numba_functional
 
 
 class TestPostingsCache(unittest.TestCase):
@@ -15,6 +21,53 @@ class TestPostingsCache(unittest.TestCase):
         # A missing source path exercises Numba's no-locator error even as root.
         identity.__code__ = identity.__code__.replace(co_filename="<in-memory>")
         self.assertEqual(_compile_postings(identity)(42), 42)
+
+    def test_kernel_reuses_cache_across_processes(self):
+        program = textwrap.dedent("""
+            import numpy as np
+            from bm25s.numba._postings import _sparse_batch
+
+            scores, docs = _sparse_batch(
+                np.array([0], np.int32), np.array([0, 1], np.int32), 1, True,
+                np.array([2.5], np.float32), np.array([0, 1], np.int64),
+                np.array([3], np.int32), 12,
+            )
+            np.testing.assert_array_equal(docs, [[3]])
+            np.testing.assert_array_equal(scores, [[2.5]])
+            print(sum(_sparse_batch.stats.cache_hits.values()))
+        """)
+        with tempfile.TemporaryDirectory() as cache:
+            env = dict(os.environ, NUMBA_CACHE_DIR=cache, NUMBA_DISABLE_JIT="0")
+            for expected_hits in (0, 1):
+                output = subprocess.check_output(
+                    [sys.executable, "-c", program], env=env, text=True, timeout=120
+                )
+                self.assertEqual(int(output.splitlines()[-1]), expected_hits)
+
+
+class TestPostingGuards(unittest.TestCase):
+    def setUp(self):
+        self.index = dict(
+            data=np.array([-1], dtype=np.float32),
+            indptr=np.array([0, 1, 1], dtype=np.int64),
+            indices=np.array([0], dtype=np.int32),
+            num_docs=131_073,
+        )
+
+    def test_invalid_ids_are_rejected_before_posting_access(self):
+        with patch("bm25s.numba._postings._sparse_batch") as kernel:
+            for token in (-1, 2):
+                with self.subTest(token=token), self.assertRaisesRegex(
+                    ValueError, "outside the index"
+                ):
+                    _retrieve_numba_functional([[token]], self.index, k=1)
+            kernel.assert_not_called()
+
+    def test_untouched_documents_outrank_a_negative_score(self):
+        docs, scores = _retrieve_numba_functional([[0]], self.index, k=2)
+        # The only matching document scores -1. The next two tie at zero.
+        np.testing.assert_array_equal(docs, [[2, 1]])
+        np.testing.assert_array_equal(scores, [[0.0, 0.0]])
 
 
 class TestPostingsRetrieval(unittest.TestCase):

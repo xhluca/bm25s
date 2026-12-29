@@ -68,7 +68,15 @@ _retrieve_internal_jitted_serial = njit(nogil=True)(_retrieve_internal_jitted)
 
 
 def _retrieve_serial(**kwargs):
-    """Use bounded scratch space for large, unmasked float32 indexes."""
+    """Try bounded posting lists before falling back to the full serial scan.
+
+    Requires float32 scores, int32 IDs, 32,768 to 2**31 - 1 documents,
+    1 <= k <= 1,024, at most 65,536 query IDs, and no weight mask or
+    non-occurrence adjustment. If sparse scoring declines a batch, indexes
+    above 131,072 documents can use 2,048-document tiles. If neither kernel
+    applies, use the original scan. Numba compiles the posting kernels
+    without caching when it cannot locate a writable cache.
+    """
     if (
         kwargs["num_docs"] >= 32_768
         and kwargs["nonoccurrence_array"] is None
