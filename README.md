@@ -717,6 +717,36 @@ Similarly, for MSMARCO (8M+ documents, 300M+ tokens), we show the following resu
 | Memory-mapped | 1.24           | 90.41         | 1.14                | 4.88                   |
 | Mmap+Reload   | 1.17           | 97.89         | 1.14                | 1.38                   |
 
+## CQADupStack files
+
+`merge_cqa_dupstack` writes UTF-8 and skips existing outputs. Regenerate any
+malformed merged files from the original subsets. The merge and BEIR loaders
+prefer UTF-8 for JSONL and qrels TSV files. If a file is invalid UTF-8 and the
+system uses a different default encoding, they try that encoding and emit a
+`DeprecationWarning`. Validation rewinds the same open file. Non-seekable
+inputs such as pipes are read once using the system default encoding, with
+the same warning if it is not UTF-8. Convert legacy files to UTF-8 to keep
+IDs portable.
+
+Warnings point to the caller of `merge_cqa_dupstack`, `load_jsonl` or
+`load_qrels`. Python normally shows them for direct calls from `__main__`.
+Use `-W default::DeprecationWarning` to see them through wrappers such as
+`load_queries`. JSONL progress reports the line count for seekable files
+even when the display is disabled. Pipes have no line count.
+
+Queries use raw UTF-8 with orjson. Read JSONL by iterating over the file, since
+`str.splitlines()` also splits on Unicode separators U+2028 and U+2029 inside
+strings. The standard library uses ASCII escapes and can round-trip escaped
+lone surrogates, which orjson rejects.
+
+## Duplicate document IDs in BEIR results
+
+When several passages share a document ID, `bm25s.utils.beir.postprocess_results_for_eval`
+keeps the highest score for that document within each query. For example, hits
+`["a", "b", "a"]` with scores `[9, 5, 1]` give `{"a": 9.0, "b": 5.0}`.
+Numeric scores take precedence over NaN. A document with only NaN scores keeps NaN.
+Custom document IDs must have stable hashing and equality, just like other dictionary keys.
+
 ## Acknowledgement
 
 * The central idea behind the scoring mechanism in this library is originally from [bm25_pt](https://github.com/jxmorris12/bm25_pt), which was a major inspiration to this project.

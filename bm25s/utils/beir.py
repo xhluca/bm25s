@@ -1,9 +1,21 @@
+import codecs
+import io
 import json
+import locale
 import logging
+import math
+import operator
+import stat
+import warnings
+from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path
 from typing import Dict, List, Tuple
 
 import os
+
+import numpy as np
+
 
 def _faketqdm(*args, **kwargs):
     return args[0] if len(args) > 0 else None
@@ -28,26 +40,103 @@ def clean_results_keys(beir_results):
     return {k.split("@")[-1]: v for k, v in beir_results.items()}
 
 
+def _best_document_scores(doc_ids, scores):
+    # Unbox retrieval rows in bulk. Native string and integer IDs have no
+    # caller-defined hash or equality methods, so we can update them directly.
+    if (
+        type(scores) is np.ndarray
+        and scores.ndim == 1
+        and scores.dtype in (np.float32, np.float64)
+    ):
+        scores = scores.tolist()
+    else:
+        scores = map(float, scores)
+
+    hits = {}
+    if type(doc_ids) is np.ndarray and doc_ids.dtype.kind in "iuUS":
+        for doc_id, score in zip(doc_ids.tolist(), scores):
+            current = hits.setdefault(doc_id, score)
+            if score > current or math.isnan(current):
+                hits[doc_id] = score
+        return hits
+
+    # For arbitrary hashable IDs, visit the best hit first so each input
+    # needs just one lookup. Already ranked rows need no sorting.
+    if isinstance(doc_ids, (list, tuple)):
+        scores = list(islice(scores, len(doc_ids)))
+    pairs = zip(doc_ids, scores)
+    if not isinstance(scores, list) or not all(map(operator.ge, scores, scores[1:])):
+        pairs = sorted(
+            pairs, key=lambda pair: (not math.isnan(pair[1]), pair[1]), reverse=True
+        )
+    for doc_id, score in pairs:
+        hits.setdefault(doc_id, score)
+    return hits
+
+
 def postprocess_results_for_eval(results, scores, query_ids):
+    """Convert retrieval rows to BEIR's mapping of query IDs to document scores.
+
+    Supply query_ids in the same order as results and scores. For each query,
+    retain the highest score per document, ignoring NaN unless every score for
+    that document is NaN. Document IDs must be hashable.
     """
-    Given the queried results and scores output by BM25S, postprocess them
-    to be compatible with BEIR evaluation functions.
-    query_ids is a list of query ids in the same order as the results.
-    If several passages share a document ID, keep its highest score for
-    each query, regardless of the order in which the passages were returned.
-    """
-    result_dict_for_eval = {}
-    for i, qid in enumerate(query_ids):
-        hits = {}
-        for docid, score in zip(results[i], scores[i]):
-            score = float(score)
-            if docid not in hits or score > hits[docid]:
-                hits[docid] = score
-        result_dict_for_eval[qid] = hits
-    return result_dict_for_eval
+    return {
+        qid: _best_document_scores(results[i], scores[i])
+        for i, qid in enumerate(query_ids)
+    }
+
+
+def _can_rewind(stream):
+    # On Windows a pipe may report seekable() and accept seek(0) without
+    # actually replaying any bytes.
+    return stream.seekable() and not stat.S_ISFIFO(os.fstat(stream.fileno()).st_mode)
+
+
+def _open_input(path):
+    """Open UTF-8 directly when no locale fallback is needed."""
+    encoding = locale.getpreferredencoding(False)
+    if codecs.lookup(encoding).name == "utf-8":
+        return open(path, encoding="utf-8")
+    return _open_input_with_fallback(path, encoding)
+
+
+@contextmanager
+def _open_input_with_fallback(path, encoding):
+    """Validate and read the same file, consuming pipes only once."""
+    with open(path, "rb") as raw:
+        if _can_rewind(raw):
+            # Choose one encoding before yielding any records. A UTF-8
+            # character can span two chunks, including the final one.
+            decoder = codecs.getincrementaldecoder("utf-8")()
+            try:
+                for chunk in iter(lambda: raw.read(1024 * 1024), b""):
+                    decoder.decode(chunk)
+                decoder.decode(b"", final=True)
+            except UnicodeDecodeError:
+                pass  # Keep the legacy encoding for the entire file.
+            else:
+                encoding = "utf-8"
+            raw.seek(0)
+
+        if encoding != "utf-8":
+            warnings.warn(
+                f"Reading {path} using {encoding} is deprecated. Convert it to UTF-8.",
+                DeprecationWarning,
+                stacklevel=4,  # Skip this helper, __enter__ and the loader.
+            )
+        with io.TextIOWrapper(raw, encoding=encoding) as stream:
+            yield stream
 
 
 def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
+    """Merge missing CQADupStack outputs as UTF-8, leaving existing files intact.
+
+    On non-UTF-8 systems, non-seekable inputs and files that fail UTF-8
+    validation use the locale encoding and warn at the call site. Queries use
+    raw UTF-8 with orjson and ASCII escapes with the standard library, which
+    preserves escaped lone surrogates.
+    """
     data_path = Path(data_path)
     dataset = data_path.name
     assert dataset == "cqadupstack", "Dataset must be CQADupStack"
@@ -58,12 +147,12 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
         # combine all the corpus files into one
         # corpus files are located under cqadupstack/<name>/corpus.jsonl
         corpus_files = list(data_path.glob("*/corpus.jsonl"))
-        with open(corpus_path, "w") as f:
+        with open(corpus_path, "w", encoding="utf-8") as f:
             for file in tqdm(corpus_files, desc="Merging Corpus", leave=leave_progress, disable=not show_progress):
                 # get the name of the corpus
                 corpus_name = file.parent.name
 
-                with open(file, "r") as f2:
+                with _open_input(file) as f2:
                     for line in tqdm(
                         f2, desc=f"Merging {corpus_name} Corpus", leave=leave_progress, disable=not show_progress
                     ):
@@ -78,12 +167,12 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
     queries_path = data_path / "queries.jsonl"
     if not queries_path.exists():
         queries_files = list(data_path.glob("*/queries.jsonl"))
-        with open(queries_path, "w") as f:
+        with open(queries_path, "w", encoding="utf-8") as f:
             for file in tqdm(queries_files, desc="Merging Queries", leave=leave_progress, disable=not show_progress):
                 # get the name of the corpus
                 corpus_name = file.parent.name
 
-                with open(file, "r") as f2:
+                with _open_input(file) as f2:
                     for line in tqdm(
                         f2, desc=f"Merging {corpus_name} Queries", leave=leave_progress, disable=not show_progress
                     ):
@@ -91,7 +180,10 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
                         # add the corpus name to _id
                         line["_id"] = f"{corpus_name}_{line['_id']}"
                         # write back to file
-                        f.write(json_functions.dumps(line))
+                        if json_functions.ORJSON_AVAILABLE:
+                            f.write(json_functions.dumps(line, ensure_ascii=False))
+                        else:
+                            f.write(json.dumps(line))
                         f.write("\n")
 
     # now, do the same for qrels/test.tsv
@@ -100,13 +192,13 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
 
     if not qrels_path.exists():
         qrels_files = list(data_path.glob("*/qrels/test.tsv"))
-        with open(qrels_path, "w") as f:
+        with open(qrels_path, "w", encoding="utf-8") as f:
             # First, write the columns: query-id	corpus-id	score
             f.write("query-id\tcorpus-id\tscore\n")
             for file in tqdm(qrels_files, desc="Merging Qrels", leave=leave_progress, disable=not show_progress):
                 # get the name of the corpus
                 corpus_name = file.parent.parent.name
-                with open(file, "r") as f2:
+                with _open_input(file) as f2:
                     # skip first line
                     next(f2)
 
@@ -237,6 +329,13 @@ def load_jsonl(
     force_title=False,
     remove=None,
 ):
+    """Read UTF-8 JSONL.
+
+    On non-UTF-8 systems, non-seekable inputs and files that fail UTF-8
+    validation use the locale encoding and emit a DeprecationWarning at the
+    call site. Seekable files supply a line total even when progress is
+    disabled. Pipes are read once without a total.
+    """
     dataset_path = Path(save_dir) / dataset
     corpus_path = dataset_path / fname
 
@@ -244,9 +343,11 @@ def load_jsonl(
         raise FileNotFoundError(f"Corpus file not found at {corpus_path}")
 
     corpus = []
-    with open(corpus_path, "r") as f:
-        # get the number of bytes in the file
-        num_lines = sum(1 for i in open(corpus_path, "rb"))
+    with _open_input(corpus_path) as f:
+        num_lines = None
+        if _can_rewind(f):
+            num_lines = sum(1 for _ in f.buffer)
+            f.seek(0)
         pbar = tqdm(
             f,
             desc="[{}] loading {}".format(dataset, fname),
@@ -299,8 +400,11 @@ def load_queries(dataset, save_dir="./datasets", show_progress=True, leave_progr
 def load_qrels(
     dataset, split="test", save_dir="./datasets", show_progress=True, leave_progress=False, return_dict=True
 ):
-    """
-    This is tsv files
+    """Read UTF-8 qrels TSV.
+
+    On non-UTF-8 systems, non-seekable inputs and files that fail UTF-8
+    validation use the locale encoding and emit a DeprecationWarning at the
+    call site.
     """
     if split not in ["train", "dev", "test"]:
         raise ValueError("split must be one of ['train', 'dev', 'test']")
@@ -312,7 +416,7 @@ def load_qrels(
         raise FileNotFoundError(f"Qrels file not found at {qrels_path}")
 
     qrels = []
-    with open(qrels_path, "r") as f:
+    with _open_input(qrels_path) as f:
         # skip first line
         next(f)
         for line in tqdm(
