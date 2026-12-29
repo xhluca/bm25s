@@ -438,6 +438,8 @@ You can find advanced examples in [examples/tokenizer_class.py](examples/tokeniz
 * Use the tokenizer in generator mode to save memory by `yield`ing one document at a time.
 * Pass different outputs of the tokenizer to the `BM25.retrieve` function.
 
+By default, `bm25s.tokenize` and `Tokenizer` split text with `bm25s.tokenization.DEFAULT_TOKEN_PATTERN`. Like scikit-learn's default, it keeps runs of two or more word characters, and it also keeps combining marks inside the word, such as the vowel signs of Hindi, Tamil or Sinhala, Arabic harakat, or decomposed accents. Languages that do not put spaces between words, such as Chinese, Japanese or Thai, need your own `splitter` (or `token_pattern`), for example a word segmenter.
+
 
 
 ## Variants
