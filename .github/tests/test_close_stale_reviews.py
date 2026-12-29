@@ -13,8 +13,9 @@ TODAY = date(2026, 12, 2)  # cutoff: 2026-11-02
 REPO = "o/r"
 
 
-def review(state, when, user="maint", assoc="COLLABORATOR"):
-    return {"state": state, "submitted_at": when, "user": {"login": user}, "author_association": assoc}
+def review(state, when, user="maint", assoc="COLLABORATOR", sha="c1"):
+    return {"state": state, "submitted_at": when, "user": {"login": user}, "author_association": assoc,
+            "commit_id": sha}
 
 
 class FakeGitHub:
@@ -116,9 +117,44 @@ class CloseStaleReviewsTest(unittest.TestCase):
         fake = FakeGitHub(reviews=[review("CHANGES_REQUESTED", "2026-10-01T00:00:00Z", assoc="CONTRIBUTOR")])
         self.assertEqual(self.run_pr(fake), "no outstanding change request")
 
-    def test_latest_request_sets_the_clock(self):
+    def test_rereview_of_unchanged_code_does_not_restart_the_clock(self):
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z")],
+                          commits=[commit("2026-09-01T00:00:00Z")])
+        self.assertEqual(self.run_pr(fake), "CLOSED (changes requested 2026-10-01, no author activity since)")
+
+    def test_rereview_after_new_commits_restarts_the_clock(self):
+        # The commit is dated before the first request (written earlier, pushed later).
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z", sha="c2")],
+                          commits=[commit("2026-09-01T00:00:00Z")])
+        self.assertIn("2026-11-20 is under a month", self.run_pr(fake))
+        self.assertEqual(fake.writes, [])
+
+    def test_rereview_after_author_reply_restarts_the_clock(self):
+        reply = [comment("2026-10-10T00:00:00Z")]
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z")], issue_comments=reply)
+        self.assertIn("2026-11-20 is under a month", self.run_pr(fake))
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-10-12T00:00:00Z")], issue_comments=reply)
+        self.assertTrue(self.run_pr(fake).startswith("CLOSED (changes requested 2026-10-12"))
+
+    def test_request_after_approval_restarts_the_clock(self):
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("APPROVED", "2026-10-20T00:00:00Z"),
+                                   review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z")])
+        self.assertIn("under a month", self.run_pr(fake))
+
+    def test_new_request_by_another_maintainer_restarts_the_clock(self):
         fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z", user="other")])
         self.assertIn("under a month", self.run_pr(fake))
+
+    def test_latest_author_activity_counts(self):
+        fake = FakeGitHub(reviews=[review("CHANGES_REQUESTED", "2026-10-10T00:00:00Z")],
+                          issue_comments=[comment("2026-10-05T00:00:00Z"), comment("2026-11-25T00:00:00Z")])
+        self.assertIn("author responded", self.run_pr(fake))
+        self.assertEqual(fake.writes, [])
+
+    def test_activity_at_the_request_time_does_not_restart_the_clock(self):
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z")],
+                          issue_comments=[comment("2026-10-01T10:00:00Z")])
+        self.assertTrue(self.run_pr(fake).startswith("CLOSED (changes requested 2026-10-01"))
 
     def test_draft_and_keep_open_label_are_skipped(self):
         fake = FakeGitHub(reviews=[OLD_REQUEST])
