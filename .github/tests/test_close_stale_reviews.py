@@ -11,18 +11,18 @@ spec.loader.exec_module(stale)
 
 TODAY = date(2026, 12, 2)  # cutoff: 2026-11-02
 REPO = "o/r"
+HEAD = "f" * 40
 
 
-def review(state, when, user="maint", assoc="COLLABORATOR", sha="c1"):
+def review(state, when, user="maint", assoc="COLLABORATOR", sha=HEAD):
     return {"state": state, "submitted_at": when, "user": {"login": user}, "author_association": assoc,
             "commit_id": sha}
 
 
 class FakeGitHub:
-    def __init__(self, reviews=(), commits=(), issue_comments=(), review_comments=()):
+    def __init__(self, reviews=(), issue_comments=(), review_comments=()):
         self.data = {
             "/repos/o/r/pulls/7/reviews": list(reviews),
-            "/repos/o/r/pulls/7/commits": list(commits),
             "/repos/o/r/issues/7/comments": list(issue_comments),
             "/repos/o/r/pulls/7/comments": list(review_comments),
         }
@@ -39,15 +39,11 @@ class FakeGitHub:
         return self.data[path.split("?")[0]]
 
 
-def commit(when, sha="abcdef123"):
-    return {"sha": sha, "commit": {"committer": {"date": when}, "author": {"date": when}}}
-
-
 def comment(when, user="author", body="x"):
     return {"created_at": when, "user": {"login": user}, "body": body}
 
 
-PR = {"number": 7, "user": {"login": "author"}, "draft": False, "labels": [], "head": {"sha": "f" * 40}}
+PR = {"number": 7, "user": {"login": "author"}, "draft": False, "labels": [], "head": {"sha": HEAD}}
 OLD_REQUEST = review("CHANGES_REQUESTED", "2026-10-01T10:00:00Z")
 
 
@@ -56,7 +52,7 @@ class CloseStaleReviewsTest(unittest.TestCase):
         return stale.process_pr(REPO, pr, TODAY, dry_run, fake)
 
     def test_closes_ignored_request_with_explanation(self):
-        fake = FakeGitHub(reviews=[OLD_REQUEST], commits=[commit("2026-09-01T00:00:00Z")])
+        fake = FakeGitHub(reviews=[OLD_REQUEST])
         self.assertTrue(self.run_pr(fake).startswith("CLOSED"))
         (label_path, label, label_method), (comment_path, body, method), (pr_path, state, state_method) = fake.writes
         self.assertEqual((label_path, label, label_method),
@@ -85,9 +81,10 @@ class CloseStaleReviewsTest(unittest.TestCase):
         fake = FakeGitHub(reviews=[review("CHANGES_REQUESTED", "2026-11-03T00:00:00Z")])
         self.assertIn("under a month", self.run_pr(fake))
 
-    def test_author_commit_after_request_keeps_pr(self):
-        fake = FakeGitHub(reviews=[OLD_REQUEST], commits=[commit("2026-10-05T00:00:00Z")])
-        self.assertIn("commit abcdef1", self.run_pr(fake))
+    def test_new_commits_stop_the_clock_until_the_next_request(self):
+        pushed = dict(PR, head={"sha": "b" * 40})
+        fake = FakeGitHub(reviews=[OLD_REQUEST])
+        self.assertEqual(self.run_pr(fake, pushed), "no outstanding change request on the current commit")
         self.assertEqual(fake.writes, [])
 
     def test_author_comment_review_comment_keep_pr(self):
@@ -103,7 +100,7 @@ class CloseStaleReviewsTest(unittest.TestCase):
     def test_later_review_by_same_maintainer_overrides(self):
         for state in ("APPROVED", "DISMISSED"):
             fake = FakeGitHub(reviews=[OLD_REQUEST, review(state, "2026-10-20T00:00:00Z")])
-            self.assertEqual(self.run_pr(fake), "no outstanding change request")
+            self.assertEqual(self.run_pr(fake), "no outstanding change request on the current commit")
 
     def test_comment_review_does_not_clear_request(self):
         fake = FakeGitHub(reviews=[OLD_REQUEST, review("COMMENTED", "2026-10-20T00:00:00Z")])
@@ -115,19 +112,22 @@ class CloseStaleReviewsTest(unittest.TestCase):
 
     def test_request_from_non_maintainer_is_ignored(self):
         fake = FakeGitHub(reviews=[review("CHANGES_REQUESTED", "2026-10-01T00:00:00Z", assoc="CONTRIBUTOR")])
-        self.assertEqual(self.run_pr(fake), "no outstanding change request")
+        self.assertEqual(self.run_pr(fake), "no outstanding change request on the current commit")
 
     def test_rereview_of_unchanged_code_does_not_restart_the_clock(self):
-        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z")],
-                          commits=[commit("2026-09-01T00:00:00Z")])
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z")])
         self.assertEqual(self.run_pr(fake), "CLOSED (changes requested 2026-10-01, no author activity since)")
 
     def test_rereview_after_new_commits_restarts_the_clock(self):
-        # The commit is dated before the first request (written earlier, pushed later).
-        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z", sha="c2")],
-                          commits=[commit("2026-09-01T00:00:00Z")])
-        self.assertIn("2026-11-20 is under a month", self.run_pr(fake))
-        self.assertEqual(fake.writes, [])
+        pushed = dict(PR, head={"sha": "b" * 40})
+        for when, outcome in (("2026-11-20", "change request from 2026-11-20 is under a month old"),
+                              ("2026-10-20", "CLOSED (changes requested 2026-10-20, no author activity since)")):
+            fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", when + "T00:00:00Z", sha="b" * 40)])
+            self.assertEqual(self.run_pr(fake, pushed), outcome)
+
+    def test_request_on_an_outdated_commit_does_not_restart_the_clock(self):
+        fake = FakeGitHub(reviews=[OLD_REQUEST, review("CHANGES_REQUESTED", "2026-11-20T00:00:00Z", sha="b" * 40)])
+        self.assertTrue(self.run_pr(fake).startswith("CLOSED (changes requested 2026-10-01"))
 
     def test_rereview_after_author_reply_restarts_the_clock(self):
         reply = [comment("2026-10-10T00:00:00Z")]
