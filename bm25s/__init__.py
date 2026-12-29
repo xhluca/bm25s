@@ -1,6 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
+from contextlib import contextmanager
 from functools import partial
+from shutil import copymode
+from tempfile import TemporaryDirectory
 
 import os
 import logging
@@ -138,6 +141,35 @@ def _is_tuple_of_list_of_tokens(obj):
         return False
 
     return True
+
+
+def _file_id(file):
+    """Identify a path or file descriptor by device and inode, or None if unavailable."""
+    try:
+        info = os.stat(file)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+@contextmanager
+def _save_path(path, mapped):
+    """Yield a path to write to without truncating a file whose id is in `mapped`."""
+    file_id = _file_id(path) if mapped else None
+    # None in `mapped` is a file that could not be identified, so it could be this one.
+    if file_id is None or not (file_id in mapped or None in mapped):
+        yield path
+        return
+
+    target = path.resolve()
+    if not os.access(target, os.W_OK):
+        raise PermissionError(f"Cannot write to {target}")
+
+    with TemporaryDirectory(dir=target.parent) as directory:
+        pending = Path(directory) / path.name
+        yield pending
+        copymode(target, pending)
+        pending.replace(target)
 
 
 class BM25:
@@ -958,6 +990,15 @@ class BM25:
         Save the BM25S index to the `save_dir` directory. This will save the scores array,
         the indices array, the indptr array, the vocab dictionary, and the parameters.
 
+        If the index was loaded with ``mmap=True``, it still reads its files from disk.
+        Saving over those files replaces them through a temporary directory on the same
+        filesystem instead of overwriting them, which needs a writable directory and
+        temporary disk space for the new copy. File modes are preserved, but replacement
+        breaks hard links to the replaced file. ``PermissionError`` is raised if
+        permissions do not allow this. All other files are overwritten in place, including
+        files that are only mapped by another ``BM25`` object or process. Direct and
+        protected writes can have different I/O costs.
+
         If saving fails partway (for example, because a corpus entry cannot be serialized
         to JSON), some files may already have been written to `save_dir`. Do not use that
         directory until a later call to `save` succeeds.
@@ -1014,14 +1055,31 @@ class BM25:
         save_dir = Path(save_dir)
         save_dir.mkdir(parents=True, exist_ok=True)
 
-        # Save the scores arrays
-        data_path = save_dir / data_name
-        indices_path = save_dir / indices_name
-        indptr_path = save_dir / indptr_name
+        # Files that this index is still reading
+        mapped = {
+            getattr(array, "_file_id", None)
+            for array in self.scores.values()
+            if isinstance(array, np.memmap) and array.filename is not None
+        }
+        for source in (self.corpus, corpus):
+            if isinstance(source, utils.corpus.JsonlCorpus):
+                # A closed corpus is reopened by path
+                file_obj = source.file_obj
+                mapped.add(_file_id(file_obj.fileno() if file_obj else source.path))
 
-        np.save(data_path, self.scores["data"], allow_pickle=allow_pickle)
-        np.save(indices_path, self.scores["indices"], allow_pickle=allow_pickle)
-        np.save(indptr_path, self.scores["indptr"], allow_pickle=allow_pickle)
+        for name, key in (
+            (data_name, "data"),
+            (indices_name, "indices"),
+            (indptr_name, "indptr"),
+        ):
+            path = save_dir / name
+            if mapped:
+                if not str(path).endswith(".npy"):
+                    path = Path(str(path) + ".npy")
+                with _save_path(path, mapped) as target:
+                    np.save(target, self.scores[key], allow_pickle=allow_pickle)
+            else:
+                np.save(path, self.scores[key], allow_pickle=allow_pickle)
 
         # save nonoccurrence array if it exists
         if self.nonoccurrence_array is not None:
@@ -1054,7 +1112,9 @@ class BM25:
         corpus = corpus if corpus is not None else self.corpus
 
         if corpus is not None:
-            with open(save_dir / corpus_name, "wt", encoding="utf-8") as f:
+            with _save_path(save_dir / corpus_name, mapped) as target, open(
+                target, "wt", encoding="utf-8"
+            ) as f:
                 # if it's not an iterable, we skip
                 if not isinstance(corpus, Iterable):
                     logger.warning(
@@ -1138,6 +1198,11 @@ class BM25:
         data = np.load(data_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
         indices = np.load(indices_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
         indptr = np.load(indptr_path, allow_pickle=allow_pickle, mmap_mode=mmap_mode)
+
+        for array in (data, indices, indptr):
+            if isinstance(array, np.memmap):
+                # `save` needs the file that is mapped, even if its path changes later
+                array._file_id = _file_id(array.filename)
 
         scores = {}
         scores["data"] = data
