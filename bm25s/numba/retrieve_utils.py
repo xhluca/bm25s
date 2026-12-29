@@ -7,6 +7,7 @@ import logging
 from .. import utils
 from ..scoring import _compute_relevance_from_scores_jit_ready
 from .selection import _numba_sorted_top_k
+from ._postings import _try_postings
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,39 @@ _retrieve_internal_jitted_parallel = njit(parallel=True)(_retrieve_internal_jitt
 _retrieve_internal_jitted_serial = njit(nogil=True)(_retrieve_internal_jitted)
 
 
+def _retrieve_serial(**kwargs):
+    """Try bounded posting lists before falling back to the full serial scan.
+
+    Requires float32 scores, int32 IDs, 32,768 to 2**31 - 1 documents,
+    1 <= k <= 1,024, at most 65,536 query IDs, and no weight mask or
+    non-occurrence adjustment. If sparse scoring declines a batch, indexes
+    above 131,072 documents can use 2,048-document tiles. If neither kernel
+    applies, use the original scan. Numba compiles the posting kernels
+    without caching when it cannot locate a writable cache.
+    """
+    if (
+        kwargs["num_docs"] >= 32_768
+        and kwargs["nonoccurrence_array"] is None
+        and kwargs["weight_mask"] is None
+        and kwargs["dtype"] == np.float32
+        and kwargs["int_dtype"] == np.int32
+        and kwargs["data"].dtype == np.float32
+    ):
+        result = _try_postings(
+            kwargs["query_tokens_ids_flat"],
+            kwargs["query_pointers"],
+            kwargs["k"],
+            kwargs["sorted"],
+            kwargs["data"],
+            kwargs["indptr"],
+            kwargs["indices"],
+            kwargs["num_docs"],
+        )
+        if result is not None:
+            return result
+    return _retrieve_internal_jitted_serial(**kwargs)
+
+
 def _retrieve_numba_functional(
     query_tokens_ids,
     scores,
@@ -118,7 +152,7 @@ def _retrieve_numba_functional(
         set_num_threads(n_threads)
 
     # use serial execution when n_threads is one, since we didn't set set_num_threads.
-    retrieve_internal = _retrieve_internal_jitted_serial if n_threads == 1 else _retrieve_internal_jitted_parallel
+    retrieve_internal = _retrieve_serial if n_threads == 1 else _retrieve_internal_jitted_parallel
 
     # convert query_tokens_ids from list of list to a flat 1-d np.ndarray with
     # pointers to the start of each query to be used to find the boundaries of each query

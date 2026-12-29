@@ -159,6 +159,21 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
+### Single-threaded Numba retrieval
+
+With `backend="numba"` and `n_threads=1` (or the default `0`), retrieval can
+score posting lists with bounded scratch space. This requires float32 scores,
+int32 IDs, at least 32,768 and fewer than 2³¹ documents, `k` from 1 to 1,024,
+and at most 65,536 token IDs across the batch. The posting kernels reject
+out-of-range token IDs before reading the index. Parallel queries, weight
+masks, non-occurrence adjustments and unsupported batches use the original
+retrieval path.
+
+Numba can write compiled posting kernels to disk so later Python processes
+can reuse them. Set `NUMBA_CACHE_DIR` before importing `bm25s` to choose a
+writable directory. If Numba cannot find a writable cache location, the
+kernels still run but each new process must compile them again.
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass
