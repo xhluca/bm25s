@@ -29,8 +29,42 @@ class TestPostprocessResults(unittest.TestCase):
                 self.assertIs(type(result["q"]["a"]), float)
 
     def test_unpaired_scores_are_ignored(self):
-        result = postprocess_results_for_eval([iter(["a"])], [[1, None]], ["q"])
-        self.assertEqual(result, {"q": {"a": 1.0}})
+        for ids in (["a"], iter(["a"]), np.array(["a"])):
+            result = postprocess_results_for_eval([ids], [[1, None]], ["q"])
+            self.assertEqual(result, {"q": {"a": 1.0}})
+        scores = np.array([[1.0, 2.0, 9.0]])
+        result = postprocess_results_for_eval([["a", "a"]], scores, ["q"])
+        self.assertEqual(result, {"q": {"a": 2.0}})
+
+    def test_empty_and_short_rows(self):
+        result = postprocess_results_for_eval(
+            [[], range(3), ["a", "b"], ["a", "a"]],
+            [[None], [2, 1], [], []],
+            ["q1", "q2", "q3", "q4"],
+        )
+        self.assertEqual(
+            result, {"q1": {}, "q2": {0: 2.0, 1: 1.0}, "q3": {}, "q4": {}}
+        )
+
+    def test_unranked_iterators_are_reduced_as_they_are_read(self):
+        class DocumentId:
+            hashes = 0
+
+            def __hash__(self):
+                self.hashes += 1
+                return 1
+
+        doc = DocumentId()
+
+        def ids():
+            for index in range(1000):
+                self.assertEqual(doc.hashes, index)
+                yield doc
+
+        scores = [(i * 37) % 1000 for i in range(1000)]
+        hits = postprocess_results_for_eval([ids()], [iter(scores)], ["q"])["q"]
+        self.assertEqual(doc.hashes, 1000)
+        self.assertEqual(list(hits.items()), [(doc, 999.0)])
 
     def test_keeps_best_passage_score_per_document_and_query(self):
         results = postprocess_results_for_eval(
@@ -72,10 +106,63 @@ class TestPostprocessResults(unittest.TestCase):
                 self.comparisons += 1
                 return isinstance(other, DocumentId)
 
-        first, second = DocumentId(), DocumentId()
+        for scores in ([1, 2], [2, 1], [math.nan, 2], [2, math.nan]):
+            with self.subTest(scores=scores):
+                first, second = DocumentId(), DocumentId()
+                hits = postprocess_results_for_eval([[first, second]], [scores], ["q"])
+                self.assertEqual(list(hits["q"].values()), [2.0])
+                self.assertIs(next(iter(hits["q"])), first)
+                self.assertEqual((first.calls, second.calls), (1, 1))
+                self.assertEqual((first.comparisons, second.comparisons), (1, 0))
+
+    def test_equal_ids_compare_from_the_first_key(self):
+        class DocumentId:
+            def __init__(self, fail=False):
+                self.fail = fail
+
+            def __hash__(self):
+                return 1
+
+            def __eq__(self, other):
+                if self.fail:
+                    raise ValueError("unexpected comparison")
+                return True
+
+        first, second = DocumentId(), DocumentId(fail=True)
         result = postprocess_results_for_eval([[first, second]], [[1, 2]], ["q"])
+        self.assertIs(next(iter(result["q"])), first)
         self.assertEqual(list(result["q"].values()), [2.0])
-        self.assertEqual(first.comparisons + second.comparisons, 1)
+        with self.assertRaisesRegex(ValueError, "unexpected comparison"):
+            postprocess_results_for_eval([[second, first]], [[1, 2]], ["q"])
+
+    def test_unsorted_hits_keep_first_occurrence_order(self):
+        ids = ["a", "b", "a", "c", "b"]
+        scores = [1, 2, 3, 5, 4]
+        for row in (ids, iter(ids), np.array(ids, dtype=object)):
+            with self.subTest(row=type(row)):
+                hits = postprocess_results_for_eval([row], [scores], ["q"])["q"]
+                self.assertEqual(
+                    list(hits.items()), [("a", 3.0), ("b", 4.0), ("c", 5.0)]
+                )
+
+    def test_distinct_ids_with_the_same_hash(self):
+        comparisons = []
+
+        class DocumentId:
+            def __hash__(self):
+                return 1
+
+            def __eq__(self, other):
+                comparisons.append((self, other))
+                return self is other
+
+        a, b = DocumentId(), DocumentId()
+        hits = postprocess_results_for_eval([[a, b]], [[1, 2]], ["q"])["q"]
+        self.assertEqual(comparisons, [(a, b)])
+        self.assertEqual(list(hits.items()), [(a, 1.0), (b, 2.0)])
+
+        hits = postprocess_results_for_eval([[a, b, a, b]], [[1, 4, 3, 2]], ["q"])["q"]
+        self.assertEqual(list(hits.items()), [(a, 3.0), (b, 4.0)])
 
 
 class TestMergeCQADupStack(unittest.TestCase):
