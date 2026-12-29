@@ -713,7 +713,12 @@ class BM25:
 
     def retrieve(
         self,
-        query_tokens: Union[List[List[str]], tokenization.Tokenized],
+        query_tokens: Union[
+            List[List[str]],
+            List[List[int]],
+            tokenization.Tokenized,
+            Tuple[Iterable[List[int]], Dict[str, int]],
+        ],
         corpus: List[Any] = None,
         k: int = 10,
         sorted: bool = True,
@@ -730,12 +735,14 @@ class BM25:
 
         Parameters
         ----------
-        query_tokens : List[List[str]], List[List[int]] or bm25s.tokenization.Tokenized
+        query_tokens : List[List[str]], List[List[int]], bm25s.tokenization.Tokenized or tuple
             One list per query, containing strings or integer token IDs from the
             corpus vocabulary. A Tokenized object or an `(ids, vocab)` tuple
             is converted to lists of strings.
-            On the Numba backend, empty rows keep their batch positions and
-            receive zero scores.
+            On the Numba backend, empty rows keep their positions. They score
+            zero in string queries and in ID batches starting with an empty row.
+            In other ID batches an empty row uses the indexed empty token, or
+            scores zero if the token was added after indexing.
 
         corpus : List[Any] or np.ndarray
             List or array aligned with the indexed documents. If provided, the function
@@ -795,7 +802,8 @@ class BM25:
             If `query_tokens` has an unsupported format. On the Numba backend,
             also raised if the batch mixes strings and integer token IDs or
             if a token ID falls outside the index after vocabulary filtering
-            and any empty-token fallback.
+            and any empty-token fallback. An ID query requiring this fallback
+            raises if the vocabulary has no empty token.
 
         ImportError
             If the numba backend is selected but numba is not installed.
@@ -840,10 +848,15 @@ class BM25:
                     if token_id in self.unique_token_ids_set
                 ]
                 if len(query_filtered) == 0:
-                    # Numba scores empty spans directly; keep their batch positions.
+                    # Preserve the existing ID fallback when the first row has IDs.
+                    # An empty token added after indexing has no column to score.
                     if self.backend == "numba" and len(query) == 0:
-                        query_tokens_filtered.append(query_filtered)
-                        continue
+                        empty_id = self.vocab_dict.get("")
+                        if len(query_tokens[0]) == 0 or (
+                            empty_id is not None and empty_id >= len(self.scores["indptr"]) - 1
+                        ):
+                            query_tokens_filtered.append(query_filtered)
+                            continue
                     if "" not in self.vocab_dict:
                         raise ValueError(
                             "The query does not contain any tokens that are in the vocabulary. "

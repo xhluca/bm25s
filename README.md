@@ -166,11 +166,18 @@ queries keep their place in the batch. For example,
 `retriever.retrieve([[], ["cat"]], k=2)` returns two zero scores for the first
 query and the results for `"cat"` in the second row.
 
-When you pass lists of integer token IDs, `retrieve()` filters out IDs missing
-from the vocabulary. If that leaves a nonempty query with no IDs, it uses the
-empty token (`""`) or raises `ValueError` if the vocabulary has no empty token.
-The Numba backend raises `ValueError` if any ID used for scoring falls outside
-the index, including the empty token's ID.
+For integer ID batches that start with an empty row, Numba scores empty rows
+as zero. If the first row contains IDs, later empty rows use the empty token
+(`""`) just as in NumPy. An indexed empty token can have a nonzero score.
+A missing empty token raises `ValueError`. If the token was added to the
+vocabulary after indexing, Numba scores these empty rows as zero because
+there is no column for it.
+
+For nonempty ID queries, `retrieve()` filters out IDs missing from the
+vocabulary. If none remain, it needs an indexed empty token. Numba raises
+`ValueError` if a required fallback is missing or any ID used for scoring falls
+outside the index. To score the empty token, include it in the vocabulary
+before building the index.
 
 ### Corpus Format
 

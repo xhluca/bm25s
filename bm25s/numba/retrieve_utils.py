@@ -137,24 +137,24 @@ def _retrieve_numba_functional(
     # use serial execution when n_threads is one, since we didn't set set_num_threads.
     retrieve_internal = _retrieve_internal_jitted_serial if n_threads == 1 else _retrieve_internal_jitted_parallel
 
-    retrieved_scores, retrieved_indices = retrieve_internal(
-        query_pointers=query_pointers,
-        query_tokens_ids_flat=query_tokens_ids_flat,
-        k=k,
-        sorted=sorted,
-        dtype=np.dtype(dtype),
-        int_dtype=np.dtype(int_dtype),
-        data=scores["data"],
-        indptr=scores["indptr"],
-        indices=scores["indices"],
-        num_docs=scores["num_docs"],
-        nonoccurrence_array=nonoccurrence_array,
-        weight_mask=weight_mask,
-    )
-
-    # reset the number of threads
-    if og_n_threads is not None:
-        set_num_threads(og_n_threads)
+    try:
+        retrieved_scores, retrieved_indices = retrieve_internal(
+            query_pointers=query_pointers,
+            query_tokens_ids_flat=query_tokens_ids_flat,
+            k=k,
+            sorted=sorted,
+            dtype=np.dtype(dtype),
+            int_dtype=np.dtype(int_dtype),
+            data=scores["data"],
+            indptr=scores["indptr"],
+            indices=scores["indices"],
+            num_docs=scores["num_docs"],
+            nonoccurrence_array=nonoccurrence_array,
+            weight_mask=weight_mask,
+        )
+    finally:
+        if og_n_threads is not None:
+            set_num_threads(og_n_threads)
 
     if corpus is None:
         retrieved_docs = retrieved_indices

@@ -70,11 +70,26 @@ class TestEmptyQueryIDFiltering(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'unique_token_ids_set'):
                         model.retrieve(queries, k=3, show_progress=False, n_threads=1)
 
-    def test_unknown_only_ids_without_empty_token_keep_existing_error(self):
+    def test_nonleading_empty_ids_use_the_indexed_empty_token(self):
+        corpus = bm25s.tokenization.Tokenized(
+            ids=[[0, 1], [0], [0]], vocab={'cat': 0, '': 1},
+        )
+        model = bm25s.BM25(backend='numba', method='bm25+', auto_compile=False)
+        model.index(corpus, show_progress=False)
+        expected = model.get_scores_from_ids([1])
+        self.assertGreater(expected[0], 0)
+
+        result = model.retrieve([[0], []], k=3, show_progress=False, n_threads=1)
+        np.testing.assert_allclose(result.scores[1], expected[result.documents[1]])
+
+        leading = model.retrieve([[], [0]], k=3, show_progress=False, n_threads=1)
+        np.testing.assert_array_equal(leading.scores[0], 0)
+
+    def test_ids_without_empty_token_keep_existing_error(self):
         model = self.make_model()
         del model.vocab_dict['']
         model.unique_token_ids_set = set(model.vocab_dict.values())
-        for queries in ([[], [18]], [[18], []]):
+        for queries in ([[], [18]], [[18], []], [[0], []]):
             with self.subTest(queries=queries):
                 with self.assertRaisesRegex(ValueError, 'does not contain any tokens'):
                     model.retrieve(queries, k=3, show_progress=False, n_threads=1)
