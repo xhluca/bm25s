@@ -723,6 +723,28 @@ In `bm25s.utils.beir`, `load_corpus()` and `load_queries()` accept records with 
 
 When called directly, `load_jsonl()` keeps `metadata` by default. With `remove=["metadata"]`, it discards the field if present and skips it if absent. Any other missing key in `remove` raises `KeyError` on a dictionary. For non-dictionary records, removal follows Python's `del record[key]` behavior, including its exceptions.
 
+## CQADupStack files
+
+`merge_cqa_dupstack` writes UTF-8 and skips existing outputs. Regenerate any
+malformed merged files from the original subsets. The merge and BEIR loaders
+prefer UTF-8 for JSONL and qrels TSV files. If a file is invalid UTF-8 and the
+system uses a different default encoding, they try that encoding and emit a
+`DeprecationWarning`. Validation rewinds the same open file. Non-seekable
+inputs such as pipes are read once using the system default encoding, with
+the same warning if it is not UTF-8. Convert legacy files to UTF-8 to keep
+IDs portable.
+
+Warnings point to the caller of `merge_cqa_dupstack`, `load_jsonl` or
+`load_qrels`. Python normally shows them for direct calls from `__main__`.
+Use `-W default::DeprecationWarning` to see them through wrappers such as
+`load_queries`. JSONL progress reports the line count for seekable files
+even when the display is disabled. Pipes have no line count.
+
+Queries use raw UTF-8 with orjson. Read JSONL by iterating over the file, since
+`str.splitlines()` also splits on Unicode separators U+2028 and U+2029 inside
+strings. The standard library uses ASCII escapes and can round-trip escaped
+lone surrogates, which orjson rejects.
+
 ## Acknowledgement
 
 * The central idea behind the scoring mechanism in this library is originally from [bm25_pt](https://github.com/jxmorris12/bm25_pt), which was a major inspiration to this project.
