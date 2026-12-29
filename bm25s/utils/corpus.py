@@ -28,9 +28,9 @@ from . import json_functions
 
 
 def _is_plain_record(value, base=object):
-    """Check for array and sequence hooks without invoking descriptors."""
+    """Exclude classes before static lookup can touch a metaclass's __dict__."""
     kind = type(value)
-    if type(kind) is not type or issubclass(kind, (int, float, complex, str, bytes)):
+    if type(kind) is not type or issubclass(kind, (type, int, float, complex, str, bytes)):
         return False
     # getattr_static cannot see instance hooks behind a shadowed __dict__.
     storage = getattr_static(kind, "__dict__")

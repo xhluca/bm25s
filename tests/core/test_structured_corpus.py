@@ -147,6 +147,36 @@ class TestStructuredCorpus(unittest.TestCase):
         self.assertIs(raised.exception, failure.exception)
         self.assertEqual(doc.calls, 1)
 
+    def test_class_objects_keep_numpy_errors_without_extra_metaclass_lookups(self):
+        lookups = []
+
+        class Meta(type):
+            def __getattribute__(cls, name):
+                lookups.append(name)
+                if name == "__dict__" and fail_on_dict:
+                    raise ValueError("unexpected metaclass lookup")
+                return super().__getattribute__(name)
+
+        class Record(metaclass=Meta):
+            pass
+
+        for fail_on_dict in (False, True):
+            for entry in (Record, [Record]):
+                with self.subTest(fail_on_dict=fail_on_dict, nested=type(entry) is list):
+                    corpus = [entry, [2, 3], []]
+                    lookups.clear()
+                    with self.assertRaises(ValueError) as expected:
+                        np.array(corpus[:2])
+                    expected_lookups = lookups.copy()
+                    lookups.clear()
+                    with self.assertRaises(ValueError) as actual:
+                        self.retriever.retrieve(
+                            self.queries, corpus=corpus, k=1,
+                            backend_selection=self.backend, show_progress=False,
+                        )
+                    self.assertEqual(actual.exception.args, expected.exception.args)
+                    self.assertEqual(lookups, expected_lookups)
+
     def test_nested_numpy_conversion_errors_propagate(self):
         class Document:
             __array__ = partial(np.array, [[1], [2, 3]], dtype=int)

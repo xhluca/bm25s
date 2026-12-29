@@ -204,9 +204,9 @@ whole `["cat", 1]` in one cell. For a list of such entries in memory,
 Scalar values keep NumPy's usual dtype inference. Ragged lists and tuples
 of plain values also stay intact, including ordinary subclasses and
 `namedtuple` records that inherit the built-in sequence behavior.
-This fallback does not cover custom conversion hooks. If an object raises
-an error during conversion, retrieval propagates it even when the object
-is nested inside a document.
+This fallback excludes class objects and custom conversion hooks.
+If an object raises an error during conversion, retrieval propagates it
+even when the object is nested inside a document.
 
 Indexing a `JsonlCorpus` with an array of IDs preserves its shape, with one
 decoded record per cell.
