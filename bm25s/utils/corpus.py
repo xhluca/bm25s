@@ -1,6 +1,8 @@
 import logging
 import mmap
 import os
+from inspect import getattr_static
+from types import GetSetDescriptorType, MemberDescriptorType, WrapperDescriptorType
 
 import numpy as np
 
@@ -23,6 +25,93 @@ except ImportError:
     tqdm = _faketqdm
 
 from . import json_functions
+
+
+def _is_plain_record(value, base=object):
+    """Exclude classes before static lookup can touch a metaclass's __dict__."""
+    kind = type(value)
+    if type(kind) is not type or issubclass(kind, (type, int, float, complex, str, bytes)):
+        return False
+    # getattr_static cannot see instance hooks behind a shadowed __dict__.
+    storage = getattr_static(kind, "__dict__")
+    if not (type(storage) is GetSetDescriptorType or type(storage) is MemberDescriptorType):
+        return False
+    if storage.__name__ != "__dict__":
+        return False
+    owner = storage.__objclass__
+    if owner is not type and not any(owner is base for base in kind.__mro__):
+        return False
+    if type(getattr_static(value, "__getattribute__")) is not WrapperDescriptorType:
+        return False
+    if base is not object and any(
+        getattr_static(kind, name, None) is not getattr_static(base, name)
+        for name in ("__iter__", "__len__")
+    ):
+        return False
+    return all(
+        getattr_static(value, name, None) is getattr_static(base, name, None)
+        for name in (
+            "__array__", "__array_interface__", "__array_struct__",
+            "__getattr__", "__getitem__",
+        )
+    )
+
+
+def _is_ragged_corpus_error(error, results):
+    """Recognize NumPy shape errors without retrying any conversion hooks."""
+    # A Python hook may raise the same error and even mutate its container.
+    if type(error) is not ValueError or error.__traceback__.tb_next is not None:
+        return False
+    if not str(error).startswith("setting an array element with a sequence."):
+        return False
+
+    # Native hooks may leave no Python frame. Traverse sequences using the
+    # built-in iterator so we never retry an application's conversion code.
+    plain = (
+        str, bytes, int, float, complex, bool, dict, type(None), object,
+        range, bytearray, memoryview, set, frozenset,
+        np.ndarray, *np.sctypeDict.values(),
+    )
+    seen = set()
+    pending = [results]
+    while pending:
+        for value in pending.pop():
+            kind = type(value)
+            if issubclass(kind, (list, tuple)):
+                base = list if issubclass(kind, list) else tuple
+                if kind is not base and not _is_plain_record(value, base):
+                    return False
+                if id(value) not in seen:
+                    seen.add(id(value))
+                    pending.append(base.__iter__(value))
+            elif not any(kind is t for t in plain) and not _is_plain_record(value):
+                return False
+    return True
+
+
+def _reshape_corpus_results(results, shape):
+    """Reshape matches without splitting a document across result cells.
+
+    Keep NumPy's inferred dtype for a one-dimensional result. Store each
+    original entry in one object-array cell if NumPy adds extra axes or
+    encounters ragged plain data. This includes list and tuple subclasses
+    that inherit the built-in sequence behavior without conversion hooks.
+    Propagate conversion errors even in nested entries.
+    """
+    try:
+        array = np.array(results)
+    except ValueError as error:
+        if not _is_ragged_corpus_error(error, results):
+            raise
+        array = None
+
+    if array is None or array.ndim != 1:
+        array = np.empty(len(results), dtype=object)
+        for i, result in enumerate(results):
+            array[i] = result
+
+    return array.reshape(shape)
+
 
 def change_extension(path, new_extension):
     """Replace the final filename extension, or append one if it has none."""
@@ -157,6 +246,11 @@ class JsonlCorpus:
         return len(self.mmindex)
 
     def __getitem__(self, index):
+        """Read one record or a selection of records.
+
+        An ndarray of indices returns an array with the same shape. Each
+        cell holds one decoded record, even when that record is a list.
+        """
         # An empty corpus has no lines: integer indexing is out of range, mirroring a
         # regular empty list. Slice/list/ndarray indexing return an empty result.
         if len(self.mmindex) == 0 and isinstance(index, int):
@@ -185,7 +279,7 @@ class JsonlCorpus:
             # was a list, and then reshape it back to the original shape
             index_flat = index.flatten().tolist()
             results = [self.__getitem__(i) for i in index_flat]
-            reshaped = np.array(results).reshape(index.shape)
+            reshaped = _reshape_corpus_results(results, index.shape)
             return reshaped
         
         raise TypeError("Invalid index type")
