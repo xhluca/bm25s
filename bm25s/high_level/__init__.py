@@ -25,6 +25,12 @@ class BM25Search:
         tokenizer_kwargs: dict = None,
         tokenizer_cls: Tokenizer = Tokenizer,
     ):
+        """Index a corpus with Numba by default.
+
+        Set the backend in bm25_kwargs to "numpy" to skip compilation or
+        "auto" to compile only when Numba is available. The default and
+        explicit "numba" backend raise ImportError if Numba is unavailable.
+        """
         if bm25_kwargs is not None and "corpus" in bm25_kwargs:
             raise ValueError(
                 "The 'corpus' argument in bm25_kwargs is reserved and cannot be set manually."
@@ -73,8 +79,9 @@ class BM25Search:
             return_as="tuple",
         )
 
-        # compile and index (warmup=False to avoid segfaults in some CI environments)
-        self.retriever.compile(activate_numba=True, warmup=False)
+        if self.retriever.backend == "numba":
+            # Avoid warmup because it can segfault in some CI environments.
+            self.retriever.compile(activate_numba=True, warmup=False)
         
         create_empty_token = True
         # If the corpus is empty or has no tokens, we can't create an empty token

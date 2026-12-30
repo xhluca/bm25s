@@ -33,6 +33,22 @@ pip install BM25
 
 *This automatically installs the optimized `bm25s` backend, along with necessary dependencies for better search quality (`PyStemmer`) and a colorful terminal experience (`rich`).*
 
+### Choosing a search backend
+
+The high-level API uses Numba by default. To search without Numba, pass
+`bm25_kwargs={"backend": "numpy"}` directly to `BM25Search`:
+
+```python
+from bm25s.high_level import BM25Search
+
+searcher = BM25Search(["coffee", "mountain"], bm25_kwargs={"backend": "numpy"})
+print(searcher.search(["coffee"], k=1))
+```
+
+Use `{"backend": "auto"}` to select Numba when available and NumPy otherwise.
+Only the Numba backend needs compilation. If Numba is missing, both the default
+and an explicit `"numba"` request raise `ImportError`. PyStemmer is still required.
+
 ## 🐍 Python API: 1-Line Search
 
 If you want to quickly build a search engine over a local file or a list of texts, the `BM25` module makes it incredibly easy.
