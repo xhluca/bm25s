@@ -298,7 +298,11 @@ def load_jsonl(
     force_title=False,
     remove=None,
 ):
-    """Read UTF-8 JSONL.
+    """Read UTF-8 JSONL records, keyed by `_id` by default.
+
+    Metadata is kept unless listed in `remove`. For dictionaries, a missing
+    `metadata` key is ignored during removal. Any other missing removal key
+    raises `KeyError`. For other records, removal follows `del record[key]`.
 
     On non-UTF-8 systems, non-seekable inputs and files that fail UTF-8
     validation use the locale encoding and emit a DeprecationWarning at the
@@ -330,6 +334,15 @@ def load_jsonl(
                 line["title"] = line.get("title")
             if remove is not None:
                 for key in remove:
+                    # Check absence directly so errors from key methods propagate.
+                    if (
+                        isinstance(line, dict)
+                        and issubclass(type(key), str)
+                        and str.__eq__(key, "metadata")
+                        and "metadata" not in line
+                        and key not in line
+                    ):
+                        continue
                     del line[key]
             corpus.append(line)
             # update the progress bar wrt the number of bytes read
@@ -341,6 +354,7 @@ def load_jsonl(
 
 
 def load_corpus(dataset, save_dir="./datasets", show_progress=True, leave_progress=False, return_dict=True):
+    """Load corpus records, discarding optional metadata and setting missing titles to None."""
     return load_jsonl(
         dataset=dataset,
         save_dir=save_dir,
@@ -354,6 +368,7 @@ def load_corpus(dataset, save_dir="./datasets", show_progress=True, leave_progre
 
 
 def load_queries(dataset, save_dir="./datasets", show_progress=True, leave_progress=False, return_dict=True):
+    """Load query records and discard metadata when present."""
     return load_jsonl(
         dataset=dataset,
         save_dir=save_dir,

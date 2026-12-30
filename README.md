@@ -717,6 +717,12 @@ Similarly, for MSMARCO (8M+ documents, 300M+ tokens), we show the following resu
 | Memory-mapped | 1.24           | 90.41         | 1.14                | 4.88                   |
 | Mmap+Reload   | 1.17           | 97.89         | 1.14                | 1.38                   |
 
+## BEIR JSONL records
+
+In `bm25s.utils.beir`, `load_corpus()` and `load_queries()` accept records with or without `metadata`. Both discard `metadata` when present and preserve `text`. If a corpus record has no `title`, `load_corpus()` sets it to `None`. By default, both loaders use each record's `_id` as the dictionary key. Pass `return_dict=False` to keep `_id` in each record and get a list.
+
+When called directly, `load_jsonl()` keeps `metadata` by default. With `remove=["metadata"]`, it discards the field if present and skips it if absent. Any other missing key in `remove` raises `KeyError` on a dictionary. For non-dictionary records, removal follows Python's `del record[key]` behavior, including its exceptions.
+
 ## CQADupStack files
 
 `merge_cqa_dupstack` writes UTF-8 and skips existing outputs. Regenerate any
