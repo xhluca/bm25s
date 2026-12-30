@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 import tempfile
 import shutil
 import os
@@ -52,6 +53,16 @@ class TestHighLevel(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmpdirname)
+
+    @patch("bm25s.NUMBA_AVAILABLE", False)
+    def test_search_without_numba(self):
+        for backend in ("numpy", "auto"):
+            with self.subTest(backend=backend):
+                searcher = bm25_hl.BM25Search(
+                    self.corpus_txt, bm25_kwargs={"backend": backend}
+                )
+                results = searcher.search(["world"], k=1)
+                self.assertEqual(results[0][0]["document"], "hello world")
 
     def test_load_txt(self):
         corpus = bm25_hl.load(self.txt_path)
