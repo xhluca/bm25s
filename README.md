@@ -431,6 +431,12 @@ new_tokenizer.load_stopwords("bm25s_very_big_index")
 print("stopwords reloaded:", new_tokenizer.stopwords)
 ```
 
+If you add a word to the stopwords after tokenizing it, both `tokenize` and
+`streaming_tokenize` filter it out on subsequent calls. This also applies
+when `load_vocab` restores a word already on the stopword list. Filtering
+leaves the vocabulary intact, so previously issued token IDs still decode
+to the same words.
+
 You can find advanced examples in [examples/tokenizer_class.py](examples/tokenizer_class.py), including how to:
 * Pass a stemmer, stopwords, and splitter function/regex pattern
 * Control whether vocabulary is updated by `tokenizer.tokenize` calls or not (by default, it will only be updated during the first call)
