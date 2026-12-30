@@ -159,6 +159,26 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
+### Empty queries and invalid token IDs
+
+If you create the retriever above with `bm25s.BM25(backend="numba")`, empty
+queries keep their place in the batch. For example,
+`retriever.retrieve([[], ["cat"]], k=2)` returns two zero scores for the first
+query and the results for `"cat"` in the second row.
+
+For integer ID batches that start with an empty row, Numba scores empty rows
+as zero. If the first row contains IDs, later empty rows use the empty token
+(`""`) just as in NumPy. An indexed empty token can have a nonzero score.
+A missing empty token raises `ValueError`. If the token was added to the
+vocabulary after indexing, Numba scores these empty rows as zero because
+there is no column for it.
+
+For nonempty ID queries, `retrieve()` filters out IDs missing from the
+vocabulary. If none remain, it needs an indexed empty token. Numba raises
+`ValueError` if a required fallback is missing or any ID used for scoring falls
+outside the index. To score the empty token, include it in the vocabulary
+before building the index.
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass
