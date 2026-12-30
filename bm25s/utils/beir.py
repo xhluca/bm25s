@@ -413,6 +413,20 @@ def evaluate(
     ignore_identical_ids: bool = True,
 ) -> Tuple[Dict[str, float], Dict[str, float], Dict[str, float], Dict[str, float]]:
     """
+    Compute mean NDCG, MAP, recall and precision at each cutoff in k_values.
+
+    Args:
+        qrels: Relevance judgments by query ID and document ID.
+        results: Document scores by query ID and document ID.
+        k_values: Rank cutoffs at which to compute each metric.
+        ignore_identical_ids: If True (default), exclude each query's own
+            document from a copy of its ranking. False includes self-matches.
+            Neither mode modifies the caller's rankings.
+
+    Returns:
+        A tuple of four dictionaries (NDCG, MAP, recall, precision), keyed
+        by metric and cutoff, for example "Recall@10".
+
     Acknowledgement: This function is adapted from BEIR's EvaluateRetrieval class.
     License for this function: Apache-2.0
     """
@@ -428,12 +442,6 @@ def evaluate(
         logger.info(
             "For evaluation, we ignore identical query and document ids (default), please explicitly set ``ignore_identical_ids=False`` to ignore this."
         )
-        popped = []
-        for qid, rels in results.items():
-            for pid in list(rels):
-                if qid == pid:
-                    results[qid].pop(pid)
-                    popped.append(pid)
 
     ndcg = {}
     _map = {}
@@ -453,7 +461,26 @@ def evaluate(
     evaluator = pytrec_eval.RelevanceEvaluator(
         qrels, {map_string, ndcg_string, recall_string, precision_string}
     )
-    scores = evaluator.evaluate(results)
+    if ignore_identical_ids and any(qid in docs for qid, docs in results.items()):
+        # Metrics are per query. Bound the number of copied rankings alive
+        # at once when many queries contain a self-match.
+        scores = {}
+        batch = {}
+        copied = 0
+        for qid, docs in results.items():
+            if qid in docs:
+                docs = docs.copy()
+                del docs[qid]
+                copied += 1
+            batch[qid] = docs
+            if copied == 4:
+                scores.update(evaluator.evaluate(batch))
+                batch = {}
+                copied = 0
+        if batch:
+            scores.update(evaluator.evaluate(batch))
+    else:
+        scores = evaluator.evaluate(results)
 
     for query_id in scores.keys():
         for k in k_values:

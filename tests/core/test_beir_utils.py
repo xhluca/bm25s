@@ -7,7 +7,51 @@ from unittest import mock
 
 from bm25s.utils import json_functions
 
-from bm25s.utils.beir import load_corpus, load_qrels, load_queries, merge_cqa_dupstack
+from bm25s.utils.beir import evaluate, load_corpus, load_qrels, load_queries, merge_cqa_dupstack
+
+
+class TestEvaluate(unittest.TestCase):
+    def test_ignore_identical_ids_preserves_results_for_reuse(self):
+        qrels = {"q1": {"q1": 1}}
+        results = {"q1": {"q1": 2.0, "d1": 1.0}}
+        pytrec_eval = mock.Mock()
+        score = pytrec_eval.RelevanceEvaluator.return_value.evaluate
+        score.return_value = {
+            "q1": {"ndcg_cut_1": 0, "map_cut_1": 0, "recall_1": 0, "P_1": 0}
+        }
+
+        with mock.patch.dict("sys.modules", {"pytrec_eval": pytrec_eval}):
+            evaluate(qrels, results, [1])
+            score.assert_called_once_with({"q1": {"d1": 1.0}})
+            self.assertEqual(results, {"q1": {"q1": 2.0, "d1": 1.0}})
+
+            evaluate(qrels, results, [1], ignore_identical_ids=False)
+            score.assert_called_with({"q1": {"q1": 2.0, "d1": 1.0}})
+
+    def test_filtering_combines_scores_across_batches(self):
+        results = {str(i): {str(i): 2.0, "d": 1.0} for i in range(64)}
+        results["other"] = {"d": 1.0}
+        qrels = {qid: {"d": 1} for qid in results}
+        pytrec_eval = mock.Mock()
+        score = pytrec_eval.RelevanceEvaluator.return_value.evaluate
+
+        def evaluate_batch(batch):
+            return {
+                qid: {key: float(qid == "other") for key in
+                      ("ndcg_cut_1", "map_cut_1", "recall_1", "P_1")}
+                for qid in batch
+            }
+
+        score.side_effect = evaluate_batch
+        with mock.patch.dict("sys.modules", {"pytrec_eval": pytrec_eval}):
+            metrics = evaluate(qrels, results, [1])
+
+        self.assertGreater(score.call_count, 1)
+        observed = {qid: docs for call in score.call_args_list
+                    for qid, docs in call.args[0].items()}
+        self.assertEqual(observed, {qid: {"d": 1.0} for qid in results})
+        self.assertEqual(metrics[2], {"Recall@1": round(1 / 65, 5)})
+        self.assertTrue(all(str(i) in results[str(i)] for i in range(64)))
 
 
 class TestMergeCQADupStack(unittest.TestCase):
