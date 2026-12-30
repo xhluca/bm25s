@@ -361,6 +361,13 @@ for i in range(results.shape[1]):
     print(f"Rank {i+1}: {results[0, i]}")
 ```
 
+For a single query, `retriever.get_scores(tokens)` accepts a nonempty list
+of token strings or a nonempty list of integer token IDs. You can also call
+`retriever.get_scores_from_ids(ids)`. Both return one score per document.
+A negative ID or an ID outside the index raises `ValueError`. The check
+happens before conversion to the index dtype, so a large integer cannot
+wrap around and silently select a different token.
+
 ### Memory Efficient Retrieval
 
 `bm25s` is designed to be memory efficient. You can use the `mmap` option to load the BM25 index as a memory-mapped file, which allows you to load the index without loading the full index into memory. This is useful when you have a large index and want to save memory:
