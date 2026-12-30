@@ -159,6 +159,23 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
+For custom array names (`data_name`, `indices_name`, `indptr_name`, and `nnoc_name`),
+use the same names when saving and loading. For example, `data_name="scores"`
+writes `scores.npy` with NumPy. Loading tries `scores` first, then `scores.npy`
+if the exact file is missing. Names ending in `.npy` are used as given.
+
+Both `load_scores` and `load` follow this rule for score arrays, including
+memory-mapped loads. `load` also applies it to the non-occurrence array.
+The fallback accepts regular files containing numeric arrays saved by
+`np.save` (NPY version 1 or 2, header at most 10,000 bytes). Pipes, archives,
+object arrays and standalone pickles are excluded, even with `allow_pickle=True`.
+For a trusted object array, pass its exact filename including the suffix,
+set `allow_pickle=True` and leave memory mapping off. Only enable pickle for
+files you trust.
+Trying a second name costs an extra lookup when the requested file is missing.
+If the fallback is missing, unreadable or corrupt, the error names the original
+request. Errors from an existing exact file are reported directly.
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass
