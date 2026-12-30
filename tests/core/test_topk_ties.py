@@ -52,6 +52,33 @@ class TestTopKTies(unittest.TestCase):
         _, result_indices = topk(scores, 5, backend="numpy", sorted=True)
         np.testing.assert_array_equal(result_indices, [0, 1, 2, 3, 4])
 
+    def test_integer_and_boolean_scores(self):
+        for scores in [
+            np.array([np.iinfo(np.int64).min, 0, 0], dtype=np.int64),
+            np.array([0, np.iinfo(np.uint64).max, 0], dtype=np.uint64),
+            np.array([False, True, True]),
+        ]:
+            with self.subTest(dtype=scores.dtype):
+                order = sorted(range(3), key=lambda i: (-int(scores[i]), i))
+                result_scores, result_indices = topk(scores, 3, backend="numpy")
+                np.testing.assert_array_equal(result_indices, order)
+                np.testing.assert_array_equal(result_scores, scores[order])
+
+    def test_ties_far_from_the_start(self):
+        # The lowest tied indices are searched in chunks, so spread them over a large array
+        scores = np.zeros(20_000, dtype=np.float32)
+        scores[[700, 1500, 9000, 19_999]] = 1.0
+        scores[12_000] = 2.0
+        for k, expected in [(3, [12_000, 700, 1500]), (4, [12_000, 700, 1500, 9000])]:
+            with self.subTest(k=k):
+                _, result_indices = topk(scores, k, backend="numpy")
+                np.testing.assert_array_equal(result_indices, expected)
+
+    def test_list_of_scores(self):
+        result_scores, result_indices = topk([1.0, 3.0, 2.0], 2, backend="numpy")
+        np.testing.assert_array_equal(result_scores, [3.0, 2.0])
+        np.testing.assert_array_equal(result_indices, [1, 2])
+
 
 class TestRetrieveTies(unittest.TestCase):
     def setUp(self):

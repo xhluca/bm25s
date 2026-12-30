@@ -159,6 +159,9 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
+When several documents have the same score, `retrieve` returns them by ascending document index, with
+every selection backend (NumPy, JAX and Numba).
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass

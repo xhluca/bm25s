@@ -33,6 +33,18 @@ class TestTopKTiesNumba(unittest.TestCase):
         _, result_indices = topk(scores, 2, backend="numba", sorted=True)
         np.testing.assert_array_equal(result_indices, [2, 0])
 
+    def test_integer_and_boolean_scores(self):
+        for scores in [
+            np.array([np.iinfo(np.int64).min, 0, 0], dtype=np.int64),
+            np.array([0, np.iinfo(np.uint64).max, 0], dtype=np.uint64),
+            np.array([False, True, True]),
+        ]:
+            with self.subTest(dtype=scores.dtype):
+                order = sorted(range(3), key=lambda i: (-int(scores[i]), i))
+                result_scores, result_indices = topk(scores, 3)
+                np.testing.assert_array_equal(result_indices, order)
+                np.testing.assert_array_equal(result_scores, scores[order])
+
 
 class TestRetrieveTiesNumba(unittest.TestCase):
     def test_retrieve_breaks_ties_by_ascending_index(self):
