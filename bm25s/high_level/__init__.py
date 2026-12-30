@@ -25,6 +25,12 @@ class BM25Search:
         tokenizer_kwargs: dict = None,
         tokenizer_cls: Tokenizer = Tokenizer,
     ):
+        """Index a corpus with Numba by default.
+
+        Set the backend in bm25_kwargs to "numpy" to skip compilation or
+        "auto" to compile only when Numba is available. The default and
+        explicit "numba" backend raise ImportError if Numba is unavailable.
+        """
         if bm25_kwargs is not None and "corpus" in bm25_kwargs:
             raise ValueError(
                 "The 'corpus' argument in bm25_kwargs is reserved and cannot be set manually."

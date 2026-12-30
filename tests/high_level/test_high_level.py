@@ -64,6 +64,34 @@ class TestHighLevel(unittest.TestCase):
                 results = searcher.search(["world"], k=1)
                 self.assertEqual(results[0][0]["document"], "hello world")
 
+    @patch("bm25s.NUMBA_AVAILABLE", False)
+    def test_missing_numba_is_required_by_default(self):
+        for kwargs in (None, {"backend": "numba"}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ImportError, "Numba"):
+                bm25_hl.BM25Search(self.corpus_txt, bm25_kwargs=kwargs)
+
+    def test_compile_only_for_resolved_numba(self):
+        for available, requested, expected in (
+            (True, None, "numba"),
+            (True, "numba", "numba"),
+            (True, "auto", "numba"),
+            (True, "numpy", "numpy"),
+            (False, "auto", "numpy"),
+            (False, "numpy", "numpy"),
+        ):
+            kwargs = {"backend": requested} if requested else None
+            with self.subTest(available=available, backend=requested), patch(
+                "bm25s.NUMBA_AVAILABLE", available
+            ), patch.object(bm25_hl.BM25, "compile", autospec=True) as compile_mock:
+                searcher = bm25_hl.BM25Search(self.corpus_txt, bm25_kwargs=kwargs)
+                self.assertEqual(searcher.retriever.backend, expected)
+                if expected == "numba":
+                    compile_mock.assert_called_once_with(
+                        searcher.retriever, activate_numba=True, warmup=False
+                    )
+                else:
+                    compile_mock.assert_not_called()
+
     def test_load_txt(self):
         corpus = bm25_hl.load(self.txt_path)
         self.assertEqual(len(corpus), 3)
