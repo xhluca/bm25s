@@ -3,13 +3,18 @@ import io
 import json
 import locale
 import logging
+import math
+import operator
+import os
 import stat
 import warnings
 from contextlib import contextmanager
+from itertools import chain, filterfalse, islice
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-import os
+import numpy as np
+
 
 def _faketqdm(*args, **kwargs):
     return args[0] if len(args) > 0 else None
@@ -34,26 +39,108 @@ def clean_results_keys(beir_results):
     return {k.split("@")[-1]: v for k, v in beir_results.items()}
 
 
+def _custom_document_scores(pairs):
+    """Keep first keys and their highest scores in a single pass."""
+    hits = {}
+    buckets = {}
+    for doc_id, score in pairs:
+        # Updating from a one-item dict lets CPython reuse the ID's hash.
+        # The output dict compares keys in the same order as plain insertion.
+        item = {doc_id: score}
+        size = len(hits)
+        hits.update(item)
+
+        # A frozenset of the dict's keys also reuses the stored hash. Keep
+        # separate entries for distinct IDs that happen to have the same hash.
+        bucket = buckets.setdefault(hash(frozenset(item)), [])
+        if len(hits) != size:
+            bucket.append(item)
+            continue
+
+        index = 0
+        if len(bucket) > 1:
+            keys = [next(iter(entry)) for entry in bucket]
+            index = keys.index(doc_id)
+        previous = bucket[index]
+        best = next(iter(previous.values()))
+        if score > best or math.isnan(best):
+            bucket[index] = dict.fromkeys(previous, score)
+        else:
+            hits.update(previous)
+    return hits
+
+
+def _native_document_scores(doc_ids, scores):
+    hits = {}
+    for doc_id, score in zip(doc_ids, scores):
+        current = hits.setdefault(doc_id, score)
+        if current is not score and (score > current or math.isnan(current)):
+            hits[doc_id] = score
+    return hits
+
+
+def _best_document_scores(doc_ids, scores):
+    # Unbox retrieval rows in bulk. For other inputs only convert paired scores.
+    if (
+        type(scores) is np.ndarray
+        and scores.ndim == 1
+        and scores.dtype in (np.float32, np.float64)
+    ):
+        scores = scores.tolist()
+    else:
+        scores = map(float, scores)
+
+    if type(doc_ids) is np.ndarray:
+        if doc_ids.dtype.kind in "iuUS":
+            return _native_document_scores(doc_ids.tolist(), scores)
+        if doc_ids.dtype.kind == "O":
+            doc_ids = doc_ids.tolist()
+    if type(doc_ids) is range:
+        return dict(zip(doc_ids, scores))
+    if type(doc_ids) not in (list, tuple):
+        return _custom_document_scores(zip(doc_ids, scores))
+    if not doc_ids:
+        return {}
+
+    # Only use repeat lookups for exact built-in types, never subclasses
+    # that could provide their own hashing and comparison methods.
+    kind = type(doc_ids[0])
+    if kind not in (str, int, bytes, float, bool) or (
+        list(map(type, doc_ids)).count(kind) != len(doc_ids)
+    ):
+        scores = list(islice(scores, len(doc_ids)))
+        if not all(map(operator.ge, scores, scores[1:])):
+            return _custom_document_scores(zip(doc_ids, scores))
+        # Ranked rows already have the best hit first.
+        hits = {}
+        for doc_id, score in zip(doc_ids, scores):
+            hits.setdefault(doc_id, score)
+        return hits
+
+    # For a single document we only need a maximum over the paired scores.
+    if doc_ids[0] == doc_ids[-1] and doc_ids.count(doc_ids[0]) == len(doc_ids):
+        paired = islice(scores, len(doc_ids))
+        first = next(paired, None)
+        if first is None:
+            return {}
+        numeric = filterfalse(math.isnan, chain((first,), paired))
+        return {doc_ids[0]: max(numeric, default=math.nan)}
+    return _native_document_scores(doc_ids, scores)
+
+
 def postprocess_results_for_eval(results, scores, query_ids):
-    """
-    Given the queried results and scores output by BM25S, postprocess them
-    to be compatible with BEIR evaluation functions.
-    query_ids is a list of query ids in the same order as the results.
-    """
+    """Convert retrieval rows to BEIR's mapping of query IDs to document scores.
 
-    results_record = [
-        {"id": qid, "hits": results[i], "scores": list(scores[i])}
+    Supply query_ids in the same order as results and scores. For each query,
+    retain the highest float score per document, ignoring NaN unless every
+    score for that document is NaN. IDs must be hashable. Hits are visited in
+    input order, comparing the stored key to the incoming ID as a dict does.
+    Equal IDs keep the first key and its position, even if a later score wins.
+    """
+    return {
+        qid: _best_document_scores(results[i], scores[i])
         for i, qid in enumerate(query_ids)
-    ]
-
-    result_dict_for_eval = {
-        res["id"]: {
-            docid: float(score) for docid, score in zip(res["hits"], res["scores"])
-        }
-        for res in results_record
     }
-
-    return result_dict_for_eval
 
 
 def _can_rewind(stream):

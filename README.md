@@ -739,6 +739,20 @@ Queries use raw UTF-8 with orjson. Read JSONL by iterating over the file, since
 strings. The standard library uses ASCII escapes and can round-trip escaped
 lone surrogates, which orjson rejects.
 
+## Duplicate document IDs in BEIR results
+
+When several passages share a document ID, `bm25s.utils.beir.postprocess_results_for_eval`
+keeps the highest score for that document within each query. For example, hits
+`["a", "b", "a"]` with scores `[9, 5, 1]` give `{"a": 9.0, "b": 5.0}`.
+Numeric scores take precedence over NaN. A document with only NaN scores keeps NaN.
+
+Hits are processed in input order. Equal IDs keep the first key and its
+position, even when a later passage scores higher. As with dictionary insertion,
+the stored key is compared with the incoming ID. Custom IDs need stable hashing
+and equality. Distinct IDs with colliding hashes can require extra comparisons.
+The helper does not sort hits. With typical dictionary keys, it takes O(n)
+expected time and at most O(n) extra space for a row of n hits.
+
 ## Acknowledgement
 
 * The central idea behind the scoring mechanism in this library is originally from [bm25_pt](https://github.com/jxmorris12/bm25_pt), which was a major inspiration to this project.
