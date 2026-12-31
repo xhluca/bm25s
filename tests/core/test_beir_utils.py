@@ -11,6 +11,24 @@ from bm25s.utils.beir import load_corpus, load_qrels, load_queries, merge_cqa_du
 
 
 class TestMergeCQADupStack(unittest.TestCase):
+    def test_retry_after_incomplete_subset(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dataset = Path(tmpdir) / "cqadupstack"
+            subset = dataset / "android"
+            subset.mkdir(parents=True)
+            source = subset / "queries.jsonl"
+            first = '{"_id":"1","text":"one"}\n'
+            source.write_text(first + '{"_id":', encoding="utf-8")
+
+            with self.assertRaises(ValueError):
+                merge_cqa_dupstack(dataset, show_progress=False)
+
+            self.assertFalse((dataset / "queries.jsonl").exists())
+            source.write_text(first + '{"_id":"2","text":"two"}\n', encoding="utf-8")
+            merge_cqa_dupstack(dataset, show_progress=False)
+            rows = (dataset / "queries.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual([json.loads(row)["_id"] for row in rows], ["android_1", "android_2"])
+
     def test_unicode_text_round_trips_as_json(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             dataset = Path(tmpdir) / "cqadupstack"
