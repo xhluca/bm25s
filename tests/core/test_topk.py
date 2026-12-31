@@ -52,6 +52,19 @@ class TestTopKSingleQuery(unittest.TestCase):
     def test_topk_auto_backend(self):
         result_scores, result_indices = topk(self.scores, self.k, backend="auto", sorted=True)
         self.check_results(result_scores, result_indices, sorted=True)
+
+    @unittest.skipUnless(JAX_IS_AVAILABLE, "JAX is not available")
+    def test_topk_preserves_distinct_float64_scores(self):
+        # In float32 both values become 1.0, so the lower index wins the tie.
+        scores = np.array([1.0, 1.0 + 1e-9], dtype=np.float64)
+        original_x64 = jax.config.x64_enabled
+        for backend in ("auto", "jax"):
+            with self.subTest(backend=backend):
+                values, indices = topk(scores, k=1, backend=backend)
+                np.testing.assert_array_equal(indices, [1])
+                np.testing.assert_array_equal(values, scores[1:])
+                self.assertEqual(values.dtype, scores.dtype)
+                self.assertEqual(jax.config.x64_enabled, original_x64)
     
     def test_jax_installed_but_unavailable(self):
         global JAX_IS_AVAILABLE
