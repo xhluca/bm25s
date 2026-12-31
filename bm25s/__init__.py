@@ -974,9 +974,12 @@ class BM25:
 
         corpus_name : str or None
             The name of the file that will contain the corpus. If None, the corpus
-            is not saved. Use the default ``load_corpus=False`` when loading an
-            index without a corpus filename. An index-only save preserves an
-            existing regular corpus file and warns about possible reuse.
+            is not saved and any existing corpus file is left untouched without
+            a mismatch warning. Use the default ``load_corpus=False`` when loading
+            an index without a corpus filename. An index-only save (corpus is None
+            and corpus_name is a string) preserves an existing regular corpus file
+            and warns that a later ``load(load_corpus=True)`` may pair the new
+            index with older documents.
 
         data_name : str
             The name of the file that will contain the data array.
@@ -1217,11 +1220,15 @@ class BM25:
         nnoc_name : str
             The name of the file that contains the non-occurrence array.
 
-        corpus_name : str
-            The name of the file that contains the corpus.
+        corpus_name : str or None
+            The name of the file that contains the corpus. If None, no corpus
+            file is looked up.
 
         load_corpus : bool
-            If True, the corpus will be loaded from the `corpus_name` file.
+            If True, the corpus will be loaded from the `corpus_name` file
+            (raises if the file is missing or not a regular file). If False
+            (the default), document indices are returned and no corpus file
+            is required.
 
         mmap : bool
             Whether to use Memory-map for the np.load function. If false, the arrays will be loaded into memory.

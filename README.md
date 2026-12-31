@@ -163,8 +163,10 @@ An index-only save leaves existing corpus files in place. It warns when
 `corpus_name` names an existing regular file because `load_corpus=True` can
 pair the new index with older documents. By default, `load_corpus=False`
 returns document indices. You can pass `corpus_name=None` when saving only
-the index to skip the corpus check. To keep the index and documents aligned,
-pass a matching corpus or save to a new directory.
+the index to skip the corpus check and any mismatch warning. Non-regular
+paths (for example a directory named like the corpus file) are ignored for
+the warning. To keep the index and documents aligned, pass a matching corpus
+or save to a new directory.
 
 
 ### Corpus Format
