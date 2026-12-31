@@ -972,8 +972,14 @@ class BM25:
             dictionaries with ``id`` and ``text`` fields. Dictionaries, lists, and
             tuples are saved as provided, so dictionary keys are user-defined.
 
-        corpus_name : str
-            The name of the file that will contain the corpus.
+        corpus_name : str or None
+            The name of the file that will contain the corpus. If None, the corpus
+            is not saved and any existing corpus file is left untouched without
+            a mismatch warning. Use the default ``load_corpus=False`` when loading
+            an index without a corpus filename. An index-only save (corpus is None
+            and corpus_name is a string) preserves an existing regular corpus file
+            and warns that a later ``load(load_corpus=True)`` may pair the new
+            index with older documents.
 
         data_name : str
             The name of the file that will contain the data array.
@@ -1053,44 +1059,62 @@ class BM25:
 
         corpus = corpus if corpus is not None else self.corpus
 
-        if corpus is not None:
-            with open(save_dir / corpus_name, "wt", encoding="utf-8") as f:
-                # if it's not an iterable, we skip
-                if not isinstance(corpus, Iterable):
-                    logger.warning(
-                        "The corpus is not an iterable. Skipping saving the corpus."
-                    )
+        corpus_path = None
+        if corpus_name is not None and (
+            corpus is not None or isinstance(corpus_name, (str, os.PathLike))
+        ):
+            corpus_path = save_dir / corpus_name
 
-                for i, doc in enumerate(corpus):
-                    if isinstance(doc, str):
-                        doc = {"id": i, "text": doc}
-                    elif isinstance(doc, (dict, list, tuple)):
-                        doc = doc
-                    else:
+        if corpus is None:
+            if corpus_path is not None and os.path.isfile(corpus_path):
+                logger.warning(
+                    "No corpus provided for save and none is attached to the model; "
+                    "loading with load_corpus=True and the same corpus_name may reuse "
+                    "existing corpus file %s and return documents from a previous "
+                    "index. Pass a corpus or use a fresh directory to avoid mismatch.",
+                    corpus_path,
+                )
+        else:
+            if corpus_path is None:
+                logger.warning("corpus_name is None; skipping corpus save.")
+            else:
+                with open(corpus_path, "wt", encoding="utf-8") as f:
+                    # if it's not an iterable, we skip
+                    if not isinstance(corpus, Iterable):
                         logger.warning(
-                            f"Document at index {i} is not a string, dictionary, list or tuple. Skipping."
+                            "The corpus is not an iterable. Skipping saving the corpus."
                         )
-                        continue
 
-                    try:
-                        doc_str = json_functions.dumps(doc, ensure_ascii=False)
-                    except Exception as e:
-                        if raise_on_serialization_error:
-                            raise TypeError(
-                                f"Document at index {i} could not be serialized to JSON "
-                                f"({type(e).__name__}: {e}). "
-                                "Skipping it would misalign the saved corpus with the index."
-                            ) from e
-                        logger.warning(
-                            f"Error saving document at index {i}: {e}. "
-                            "Skipping it may misalign the saved corpus with the index."
-                        )
-                    else:
-                        f.write(doc_str + "\n")
+                    for i, doc in enumerate(corpus):
+                        if isinstance(doc, str):
+                            doc = {"id": i, "text": doc}
+                        elif isinstance(doc, (dict, list, tuple)):
+                            doc = doc
+                        else:
+                            logger.warning(
+                                f"Document at index {i} is not a string, dictionary, list or tuple. Skipping."
+                            )
+                            continue
 
-            # also save corpus.mmindex
-            mmidx = utils.corpus.find_newline_positions(save_dir / corpus_name, show_progress=show_progress, leave_progress=leave_progress)
-            utils.corpus.save_mmindex(mmidx, path=save_dir / corpus_name)
+                        try:
+                            doc_str = json_functions.dumps(doc, ensure_ascii=False)
+                        except Exception as e:
+                            if raise_on_serialization_error:
+                                raise TypeError(
+                                    f"Document at index {i} could not be serialized to JSON "
+                                    f"({type(e).__name__}: {e}). "
+                                    "Skipping it would misalign the saved corpus with the index."
+                                ) from e
+                            logger.warning(
+                                f"Error saving document at index {i}: {e}. "
+                                "Skipping it may misalign the saved corpus with the index."
+                            )
+                        else:
+                            f.write(doc_str + "\n")
+
+                # also save corpus.mmindex
+                mmidx = utils.corpus.find_newline_positions(save_dir / corpus_name, show_progress=show_progress, leave_progress=leave_progress)
+                utils.corpus.save_mmindex(mmidx, path=save_dir / corpus_name)
 
     def load_scores(
         self,
@@ -1196,11 +1220,15 @@ class BM25:
         nnoc_name : str
             The name of the file that contains the non-occurrence array.
 
-        corpus_name : str
-            The name of the file that contains the corpus.
+        corpus_name : str or None
+            The name of the file that contains the corpus. If None, no corpus
+            file is looked up.
 
         load_corpus : bool
-            If True, the corpus will be loaded from the `corpus_name` file.
+            If True, the corpus will be loaded from the `corpus_name` file
+            (raises if the file is missing or not a regular file). If False
+            (the default), document indices are returned and no corpus file
+            is required.
 
         mmap : bool
             Whether to use Memory-map for the np.load function. If false, the arrays will be loaded into memory.
