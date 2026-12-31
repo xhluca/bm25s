@@ -7,6 +7,7 @@ import stat
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Dict, List, Tuple
 
 import os
@@ -98,6 +99,16 @@ def _open_input_with_fallback(path, encoding):
             yield stream
 
 
+@contextmanager
+def _merged_output(path):
+    # A retry skips existing outputs, so only publish a complete file.
+    with TemporaryDirectory(dir=path.parent) as tmpdir:
+        pending = Path(tmpdir) / (path.name + ".tmp")
+        with pending.open("w", encoding="utf-8") as stream:
+            yield stream
+        pending.replace(path)
+
+
 def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
     """Merge missing CQADupStack outputs as UTF-8, leaving existing files intact.
 
@@ -116,7 +127,7 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
         # combine all the corpus files into one
         # corpus files are located under cqadupstack/<name>/corpus.jsonl
         corpus_files = list(data_path.glob("*/corpus.jsonl"))
-        with open(corpus_path, "w", encoding="utf-8") as f:
+        with _merged_output(corpus_path) as f:
             for file in tqdm(corpus_files, desc="Merging Corpus", leave=leave_progress, disable=not show_progress):
                 # get the name of the corpus
                 corpus_name = file.parent.name
@@ -136,7 +147,7 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
     queries_path = data_path / "queries.jsonl"
     if not queries_path.exists():
         queries_files = list(data_path.glob("*/queries.jsonl"))
-        with open(queries_path, "w", encoding="utf-8") as f:
+        with _merged_output(queries_path) as f:
             for file in tqdm(queries_files, desc="Merging Queries", leave=leave_progress, disable=not show_progress):
                 # get the name of the corpus
                 corpus_name = file.parent.name
@@ -161,7 +172,7 @@ def merge_cqa_dupstack(data_path, show_progress=True, leave_progress=False):
 
     if not qrels_path.exists():
         qrels_files = list(data_path.glob("*/qrels/test.tsv"))
-        with open(qrels_path, "w", encoding="utf-8") as f:
+        with _merged_output(qrels_path) as f:
             # First, write the columns: query-id	corpus-id	score
             f.write("query-id\tcorpus-id\tscore\n")
             for file in tqdm(qrels_files, desc="Merging Qrels", leave=leave_progress, disable=not show_progress):
