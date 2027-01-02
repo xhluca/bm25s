@@ -1,7 +1,10 @@
 """Regression checks for failed builds and empty-index persistence."""
 
+import unittest
+from itertools import product
+from tempfile import TemporaryDirectory
+
 import numpy as np
-import pytest
 
 import bm25s
 from bm25s.selection import topk
@@ -16,56 +19,6 @@ def input_form(form, ids, vocab):
     if form == "tuple":
         return ids, vocab
     return Tokenized(ids=ids, vocab=vocab)
-
-
-@pytest.mark.parametrize("form", ["tuple", "object"])
-@pytest.mark.parametrize("create_empty_token", [True, False])
-@pytest.mark.parametrize("backend", backends())
-def test_gapped_observed_out_of_bounds_id_retains_build_error(form, create_empty_token, backend):
-    vocab = {"a": 1}
-    model = bm25s.BM25(backend=backend, auto_compile=False)
-    with pytest.raises(IndexError):
-        model.index(input_form(form, [[1]], vocab), create_empty_token=create_empty_token, show_progress=False)
-    assert vocab == {"a": 1}
-    assert not hasattr(model, "scores")
-
-
-@pytest.mark.parametrize("form", ["tuple", "object"])
-@pytest.mark.parametrize("create_empty_token", [True, False])
-@pytest.mark.parametrize("backend", backends())
-@pytest.mark.parametrize("docs", [[[0], []], [[], []]])
-def test_gapped_vocab_keeps_valid_subset_and_rejects_unsafe_queries(form, create_empty_token, backend, docs):
-    vocab = {"a": 0, "gap": 2}
-    model = bm25s.BM25(backend=backend, auto_compile=False)
-    model.index(input_form(form, docs, vocab), create_empty_token=create_empty_token, show_progress=False)
-    assert len(model.scores["indptr"]) == 3
-    score = model.retrieve([["a"]], k=1, show_progress=False).scores[0, 0]
-    assert score > 0 if docs[0] else score == 0
-    with pytest.raises(ValueError):
-        model.retrieve([["gap"]], k=1, show_progress=False)
-    if create_empty_token:
-        assert vocab[""] == 3  # historical seed, not an additional score column
-        with pytest.raises(ValueError):
-            model.retrieve([[""]], k=1, show_progress=False)
-
-
-@pytest.mark.parametrize("array_like", [[0.1, 0.4, 0.2], (0.1, 0.4, 0.2)])
-def test_array_like_topk(array_like):
-    scores, indices = topk(array_like, 1, backend="numpy")
-    np.testing.assert_array_equal(scores, [0.4])
-    np.testing.assert_array_equal(indices, [1])
-
-
-@pytest.mark.parametrize("scores", [[], (), np.empty(0, dtype=np.float32)])
-def test_empty_topk_input_and_k(scores):
-    for k in (0, 3, np.int64(1)):
-        values, indices = topk(scores, k, backend="numpy")
-        assert values.shape == indices.shape == (0,)
-        assert values.dtype == np.asarray(scores).dtype
-    with pytest.raises(TypeError):
-        topk(scores, 1.5, backend="numpy")
-    with pytest.raises(ValueError):
-        topk(scores, -1, backend="numpy")
 
 
 class FailingBM25(bm25s.BM25):
@@ -84,115 +37,181 @@ class FailingBM25(bm25s.BM25):
         return result
 
 
-@pytest.mark.parametrize("form", ["tokens", "tuple", "object"])
-@pytest.mark.parametrize("method", ["bm25l", "bm25+"])
-@pytest.mark.parametrize("backend", backends())
-def test_failed_build_preserves_existing_index(form, method, backend):
-    model = FailingBM25(method=method, backend=backend, auto_compile=False)
-    model.index([["world"], ["world", "hello", "hello"]], show_progress=False)
-    before = {q: model.get_scores([q]).copy() for q in ("hello", "world", "")}
-    before_aux = model.nonoccurrence_array
-    before_vocab = dict(model.vocab_dict)
-    before_scores = model.scores
-    model.fail = True
-    vocab = {}
-    new = [[], []] if form == "tokens" else input_form(form, [[], []], vocab)
-    with pytest.raises(RuntimeError, match="build failed"):
-        model.index(new, show_progress=False)
-    assert vocab == {}
-    assert model.nonoccurrence_array is before_aux
-    assert model.scores is before_scores
-    assert model.vocab_dict == before_vocab
-    assert not hasattr(model, "_create_empty_token")
-    for q, values in before.items():
-        np.testing.assert_array_equal(model.get_scores([q]), values)
-    # A failed first build must not leave an orphan nonoccurrence array either.
-    fresh = FailingBM25(method=method, backend=backend, auto_compile=False)
-    fresh.fail = True
-    with pytest.raises(RuntimeError):
-        fresh.index(new, show_progress=False)
-    assert not hasattr(fresh, "nonoccurrence_array")
-    assert vocab == {}
+class TestEmptyCorpusFollowup(unittest.TestCase):
+    def test_gapped_observed_out_of_bounds_id_retains_build_error(self):
+        for form, create_empty_token, backend in product(
+            ['tuple', 'object'],
+            [True, False],
+            backends(),
+        ):
+            with self.subTest(form=form, create_empty_token=create_empty_token, backend=backend):
+                vocab = {"a": 1}
+                model = bm25s.BM25(backend=backend, auto_compile=False)
+                with self.assertRaises(IndexError):
+                    model.index(input_form(form, [[1]], vocab), create_empty_token=create_empty_token, show_progress=False)
+                assert vocab == {"a": 1}
+                assert not hasattr(model, "scores")
 
+    def test_gapped_vocab_keeps_valid_subset_and_rejects_unsafe_queries(self):
+        for form, create_empty_token, backend, docs in product(
+            ['tuple', 'object'],
+            [True, False],
+            backends(),
+            [[[0], []], [[], []]],
+        ):
+            with self.subTest(form=form, create_empty_token=create_empty_token, backend=backend, docs=docs):
+                vocab = {"a": 0, "gap": 2}
+                model = bm25s.BM25(backend=backend, auto_compile=False)
+                model.index(input_form(form, docs, vocab), create_empty_token=create_empty_token, show_progress=False)
+                assert len(model.scores["indptr"]) == 3
+                score = model.retrieve([["a"]], k=1, show_progress=False).scores[0, 0]
+                assert score > 0 if docs[0] else score == 0
+                with self.assertRaises(ValueError):
+                    model.retrieve([["gap"]], k=1, show_progress=False)
+                if create_empty_token:
+                    assert vocab[""] == 3  # historical seed, not an additional score column
+                    with self.assertRaises(ValueError):
+                        model.retrieve([[""]], k=1, show_progress=False)
 
-@pytest.mark.parametrize("backend", backends())
-@pytest.mark.parametrize("form", ["tokens", "tuple", "object"])
-@pytest.mark.parametrize("method", ["lucene", "atire", "robertson", "bm25l", "bm25+"])
-@pytest.mark.parametrize("csc_backend", ["numpy", "scipy"])
-def test_tokenless_lifecycle(tmp_path, backend, form, method, csc_backend):
-    vocab = {}
-    docs = [[], [], []]
-    value = docs if form == "tokens" else input_form(form, docs, vocab)
-    model = bm25s.BM25(method=method, backend=backend, csc_backend=csc_backend, auto_compile=False)
-    model.index(value, show_progress=False)
-    original_indptr = model.scores["indptr"].copy()
-    original_vocab = dict(model.vocab_dict)
-    assert len(original_indptr) == 2
-    model.index(value, show_progress=False)
-    assert model.vocab_dict == original_vocab
-    np.testing.assert_array_equal(model.scores["indptr"], original_indptr)
-    before = model.retrieve([["missing"], [""]], k=2, show_progress=False)
-    np.testing.assert_array_equal(before.scores, np.zeros((2, 2)))
-    model.save(tmp_path, corpus=["", "", ""], show_progress=False)
-    for mmap in (False, True):
-        loaded = bm25s.BM25.load(tmp_path, mmap=mmap, load_corpus=True, verbosity=0, show_progress=False)
-        assert loaded.backend == backend
-        np.testing.assert_array_equal(loaded.scores["indptr"], original_indptr)
-        result = loaded.retrieve([["missing"], [""]], k=2, show_progress=False)
-        np.testing.assert_array_equal(result.scores, before.scores)
-        assert result.documents.shape == (2, 2)
-        for entry in result.documents.flat:
-            assert entry["text"] == "" and entry["id"] in range(3)
+    def test_array_like_topk(self):
+        for array_like in [[0.1, 0.4, 0.2], (0.1, 0.4, 0.2)]:
+            with self.subTest(array_like=array_like):
+                scores, indices = topk(array_like, 1, backend="numpy")
+                np.testing.assert_array_equal(scores, [0.4])
+                np.testing.assert_array_equal(indices, [1])
 
+    def test_empty_topk_input_and_k(self):
+        for scores in [[], (), np.empty(0, dtype=np.float32)]:
+            with self.subTest(scores=scores):
+                for k in (0, 3, np.int64(1)):
+                    values, indices = topk(scores, k, backend="numpy")
+                    assert values.shape == indices.shape == (0,)
+                    assert values.dtype == np.asarray(scores).dtype
+                with self.assertRaises(TypeError):
+                    topk(scores, 1.5, backend="numpy")
+                with self.assertRaises(ValueError):
+                    topk(scores, -1, backend="numpy")
 
-@pytest.mark.parametrize("backend", backends())
-@pytest.mark.parametrize("create_empty_token", [True,False])
-def test_zero_documents_positive_k_rejected(backend, create_empty_token):
-    model = bm25s.BM25(backend=backend, auto_compile=False)
-    model.index([], show_progress=False, create_empty_token=create_empty_token)
-    with pytest.raises(ValueError, match="larger than"):
-        model.retrieve([["hello"]], k=1, show_progress=False)
-    if create_empty_token:
-        result = model.retrieve([["hello"]], k=0, show_progress=False, backend_selection=backend)
-        assert result.documents.shape == result.scores.shape == (1, 0)
+    def test_failed_build_preserves_existing_index(self):
+        for form, method, backend in product(
+            ['tokens', 'tuple', 'object'],
+            ['bm25l', 'bm25+'],
+            backends(),
+        ):
+            with self.subTest(form=form, method=method, backend=backend):
+                model = FailingBM25(method=method, backend=backend, auto_compile=False)
+                model.index([["world"], ["world", "hello", "hello"]], show_progress=False)
+                before = {q: model.get_scores([q]).copy() for q in ("hello", "world", "")}
+                before_aux = model.nonoccurrence_array
+                before_vocab = dict(model.vocab_dict)
+                before_scores = model.scores
+                model.fail = True
+                vocab = {}
+                new = [[], []] if form == "tokens" else input_form(form, [[], []], vocab)
+                with self.assertRaisesRegex(RuntimeError, "build failed"):
+                    model.index(new, show_progress=False)
+                assert vocab == {}
+                assert model.nonoccurrence_array is before_aux
+                assert model.scores is before_scores
+                assert model.vocab_dict == before_vocab
+                assert not hasattr(model, "_create_empty_token")
+                for q, values in before.items():
+                    np.testing.assert_array_equal(model.get_scores([q]), values)
+                # A failed first build must not leave an orphan nonoccurrence array either.
+                fresh = FailingBM25(method=method, backend=backend, auto_compile=False)
+                fresh.fail = True
+                with self.assertRaises(RuntimeError):
+                    fresh.index(new, show_progress=False)
+                assert not hasattr(fresh, "nonoccurrence_array")
+                assert vocab == {}
 
+    def test_tokenless_lifecycle(self):
+        for backend, form, method, csc_backend in product(
+            backends(),
+            ['tokens', 'tuple', 'object'],
+            ['lucene', 'atire', 'robertson', 'bm25l', 'bm25+'],
+            ['numpy', 'scipy'],
+        ):
+            with self.subTest(backend=backend, form=form, method=method, csc_backend=csc_backend):
+                with TemporaryDirectory() as tmp_path:
+                    vocab = {}
+                    docs = [[], [], []]
+                    value = docs if form == "tokens" else input_form(form, docs, vocab)
+                    model = bm25s.BM25(method=method, backend=backend, csc_backend=csc_backend, auto_compile=False)
+                    model.index(value, show_progress=False)
+                    original_indptr = model.scores["indptr"].copy()
+                    original_vocab = dict(model.vocab_dict)
+                    assert len(original_indptr) == 2
+                    model.index(value, show_progress=False)
+                    assert model.vocab_dict == original_vocab
+                    np.testing.assert_array_equal(model.scores["indptr"], original_indptr)
+                    before = model.retrieve([["missing"], [""]], k=2, show_progress=False)
+                    np.testing.assert_array_equal(before.scores, np.zeros((2, 2)))
+                    model.save(tmp_path, corpus=["", "", ""], show_progress=False)
+                    for mmap in (False, True):
+                        loaded = bm25s.BM25.load(tmp_path, mmap=mmap, load_corpus=True, verbosity=0, show_progress=False)
+                        assert loaded.backend == backend
+                        np.testing.assert_array_equal(loaded.scores["indptr"], original_indptr)
+                        result = loaded.retrieve([["missing"], [""]], k=2, show_progress=False)
+                        np.testing.assert_array_equal(result.scores, before.scores)
+                        assert result.documents.shape == (2, 2)
+                        for entry in result.documents.flat:
+                            assert entry["text"] == "" and entry["id"] in range(3)
 
-@pytest.mark.skipif(not bm25s.NUMBA_AVAILABLE, reason="Numba not installed")
-def test_legacy_orphan_empty_id_errors_safely(tmp_path):
-    model = bm25s.BM25(backend="numba", auto_compile=False)
-    model.index([["hello"]], create_empty_token=False, show_progress=False)
-    # Historical files could contain an empty id with no corresponding column.
-    model.vocab_dict[""] = 1
-    model.save(tmp_path, show_progress=False)
-    for mmap in (False, True):
-        loaded = bm25s.BM25.load(tmp_path, mmap=mmap, verbosity=0)
-        assert loaded.retrieve([["hello"]], k=1, show_progress=False).scores[0, 0] > 0
-        with pytest.raises(ValueError, match="outside the score matrix"):
-            loaded.retrieve([[""]], k=1, show_progress=False)
+    def test_zero_documents_positive_k_rejected(self):
+        for backend, create_empty_token in product(
+            backends(),
+            [True, False],
+        ):
+            with self.subTest(backend=backend, create_empty_token=create_empty_token):
+                model = bm25s.BM25(backend=backend, auto_compile=False)
+                model.index([], show_progress=False, create_empty_token=create_empty_token)
+                with self.assertRaisesRegex(ValueError, "larger than"):
+                    model.retrieve([["hello"]], k=1, show_progress=False)
+                if create_empty_token:
+                    result = model.retrieve([["hello"]], k=0, show_progress=False, backend_selection=backend)
+                    assert result.documents.shape == result.scores.shape == (1, 0)
 
+    @unittest.skipUnless(bm25s.NUMBA_AVAILABLE, "Numba not installed")
+    def test_legacy_orphan_empty_id_errors_safely(self):
+        with TemporaryDirectory() as tmp_path:
+            model = bm25s.BM25(backend="numba", auto_compile=False)
+            model.index([["hello"]], create_empty_token=False, show_progress=False)
+            # Historical files could contain an empty id with no corresponding column.
+            model.vocab_dict[""] = 1
+            model.save(tmp_path, show_progress=False)
+            for mmap in (False, True):
+                loaded = bm25s.BM25.load(tmp_path, mmap=mmap, verbosity=0)
+                assert loaded.retrieve([["hello"]], k=1, show_progress=False).scores[0, 0] > 0
+                with self.assertRaisesRegex(ValueError, "outside the score matrix"):
+                    loaded.retrieve([[""]], k=1, show_progress=False)
 
-@pytest.mark.parametrize("backend", backends())
-@pytest.mark.parametrize("form", ["tokens", "tuple", "object"])
-@pytest.mark.parametrize("method", ["lucene", "bm25l", "bm25+"])
-def test_nonempty_saved_index_has_only_trailing_empty_column(tmp_path, backend, form, method):
-    texts = ["hello world", "world", ""]
-    def corpus():
-        if form == "tokens":
-            return [["hello", "world"], ["world"], []]
-        return input_form(form, [[0, 1], [1], []], {"hello": 0, "world": 1})
-    old = bm25s.BM25(backend=backend, method=method, auto_compile=False)
-    old.index(corpus(), create_empty_token=False, show_progress=False)
-    model = bm25s.BM25(backend=backend, method=method, auto_compile=False)
-    model.index(corpus(), show_progress=False)
-    np.testing.assert_array_equal(model.scores["indptr"][:-1], old.scores["indptr"])
-    assert model.scores["indptr"][-1] == old.scores["indptr"][-1]
-    for key in ("data", "indices"):
-        np.testing.assert_array_equal(model.scores[key], old.scores[key])
-    model.save(tmp_path, corpus=texts, show_progress=False)
-    for mmap in (False, True):
-        loaded = bm25s.BM25.load(tmp_path, mmap=mmap, load_corpus=True, verbosity=0, show_progress=False)
-        assert loaded.backend == backend
-        np.testing.assert_array_equal(loaded.get_scores(["world"]), old.get_scores(["world"]))
-        np.testing.assert_array_equal(loaded.get_scores([""]), np.zeros(3))
-        result = loaded.retrieve([["hello"]], k=1, show_progress=False)
-        assert result.documents[0, 0]["text"] == texts[0]
+    def test_nonempty_saved_index_has_only_trailing_empty_column(self):
+        for backend, form, method in product(
+            backends(),
+            ['tokens', 'tuple', 'object'],
+            ['lucene', 'bm25l', 'bm25+'],
+        ):
+            with self.subTest(backend=backend, form=form, method=method):
+                with TemporaryDirectory() as tmp_path:
+                    texts = ["hello world", "world", ""]
+                    def corpus():
+                        if form == "tokens":
+                            return [["hello", "world"], ["world"], []]
+                        return input_form(form, [[0, 1], [1], []], {"hello": 0, "world": 1})
+                    old = bm25s.BM25(backend=backend, method=method, auto_compile=False)
+                    old.index(corpus(), create_empty_token=False, show_progress=False)
+                    model = bm25s.BM25(backend=backend, method=method, auto_compile=False)
+                    model.index(corpus(), show_progress=False)
+                    np.testing.assert_array_equal(model.scores["indptr"][:-1], old.scores["indptr"])
+                    assert model.scores["indptr"][-1] == old.scores["indptr"][-1]
+                    for key in ("data", "indices"):
+                        np.testing.assert_array_equal(model.scores[key], old.scores[key])
+                    model.save(tmp_path, corpus=texts, show_progress=False)
+                    for mmap in (False, True):
+                        loaded = bm25s.BM25.load(tmp_path, mmap=mmap, load_corpus=True, verbosity=0, show_progress=False)
+                        assert loaded.backend == backend
+                        np.testing.assert_array_equal(loaded.get_scores(["world"]), old.get_scores(["world"]))
+                        np.testing.assert_array_equal(loaded.get_scores([""]), np.zeros(3))
+                        result = loaded.retrieve([["hello"]], k=1, show_progress=False)
+                        assert result.documents[0, 0]["text"] == texts[0]
