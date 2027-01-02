@@ -6,6 +6,7 @@ import os
 import logging
 from pathlib import Path
 import json
+from collections.abc import Iterator
 from typing import Any, Tuple, Dict, Iterable, List, NamedTuple, Union
 
 import numpy as np
@@ -443,7 +444,11 @@ class BM25:
         """
         Low-level function to build the BM25 index from tokens, used by the `index` method.
         You can override this function if you want to build the index in a different way.
+        One-shot inputs are consumed once before building the vocabulary and index.
         """
+        if isinstance(corpus_tokens, Iterator):
+            corpus_tokens = [document for document in corpus_tokens]
+
         unique_tokens = get_unique_tokens(
             corpus_tokens,
             show_progress=show_progress,
@@ -513,8 +518,14 @@ class BM25:
 
         leave_progress : bool
             If True, the progress bars will remain after the function completes.
+
+        One-shot document iterators are consumed once. Pass a fresh iterator
+        to index the same documents again.
         """
         inferred_corpus_obj = self._infer_corpus_object(corpus)
+        if inferred_corpus_obj == "tokens" and isinstance(corpus, Iterator):
+            corpus = [document for document in corpus]
+            inferred_corpus_obj = self._infer_corpus_object(corpus)
 
         if inferred_corpus_obj == "tokens":
             logger.debug(msg="Building index from tokens")

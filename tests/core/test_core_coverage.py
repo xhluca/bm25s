@@ -443,5 +443,89 @@ class TestBM25LoadingSaving(unittest.TestCase):
         self.assertEqual(len(loaded.corpus), len(self.corpus))
 
 
+    def test_index_one_shot_iterable_matches_list(self):
+        """One-shot token iterables must index the same documents as a list.
+
+        Regression for the vocabulary pass consuming a generator before the
+        token-ID pass, which previously produced an empty index.
+        """
+        docs = [["quartz"], ["feldspar"]]
+
+        list_model = BM25()
+        list_model.index(docs, show_progress=False)
+
+        iter_model = BM25()
+        iter_model.index(iter(docs), show_progress=False)
+
+        self.assertEqual(iter_model.scores["num_docs"], list_model.scores["num_docs"])
+        self.assertEqual(iter_model.scores["num_docs"], 2)
+        self.assertEqual(sorted(iter_model.vocab_dict), sorted(list_model.vocab_dict))
+
+        list_results = list_model.retrieve(
+            [["quartz"]], k=1, show_progress=False, backend_selection="numpy"
+        )
+        iter_results = iter_model.retrieve(
+            [["quartz"]], k=1, show_progress=False, backend_selection="numpy"
+        )
+        np.testing.assert_array_equal(iter_results.documents, list_results.documents)
+
+
+    def test_index_preserves_reiterable_corpus_routing(self):
+        class Reiterable:
+            def __iter__(self):
+                return iter([[1], [2, 1], []])
+
+        model = BM25()
+        model.index(Reiterable(), show_progress=False)
+        self.assertIn("", model.vocab_dict)
+        self.assertEqual(model.scores["num_docs"], 3)
+
+    def test_one_shot_iterator_does_not_need_a_length_hint(self):
+        class Docs:
+            def __init__(self):
+                self.iterator = iter([["quartz"], ["feldspar"]])
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self.iterator)
+
+            def __len__(self):
+                raise AssertionError("length hint should not run")
+
+        model = BM25()
+        scores, _ = model.build_index_from_tokens(Docs(), show_progress=False)
+        self.assertEqual(scores["num_docs"], 2)
+        model.index(Docs(), show_progress=False)
+        self.assertEqual(model.scores["num_docs"], 2)
+
+    def test_index_checks_explicit_tuple_length_once(self):
+        class ExplicitCorpus(tuple):
+            length_checks = 0
+
+            def __len__(self):
+                self.length_checks += 1
+                return super().__len__()
+
+        corpus = ExplicitCorpus(([[0], [0]], {"quartz": 0}))
+        model = BM25()
+        model.index(corpus, show_progress=False)
+        self.assertEqual(corpus.length_checks, 1)
+
+    def test_index_one_shot_id_iterable_matches_list(self):
+        docs = [[1], [2, 1], []]
+        expected = BM25()
+        expected.index(docs, show_progress=False)
+        actual = BM25()
+        actual.index(iter(docs), show_progress=False)
+
+        options = {"k": 3, "show_progress": False, "backend_selection": "numpy"}
+        expected_results = expected.retrieve([[1]], **options)
+        actual_results = actual.retrieve([[1]], **options)
+        np.testing.assert_array_equal(actual_results.documents, expected_results.documents)
+        np.testing.assert_allclose(actual_results.scores, expected_results.scores)
+
+
 if __name__ == "__main__":
     unittest.main()
