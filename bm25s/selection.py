@@ -1,3 +1,5 @@
+import operator
+
 import numpy as np
 
 try:
@@ -15,7 +17,14 @@ def _topk_numpy(query_scores, k, sorted):
     # https://stackoverflow.com/questions/65038206/how-to-get-indices-of-top-k-values-from-a-numpy-array
     # An empty corpus yields an empty score array; argpartition/take cannot select
     # k items from it. Return aligned empty results instead of raising IndexError.
+    if not isinstance(query_scores, np.ndarray):
+        query_scores = np.asarray(query_scores)
     if query_scores.size == 0:
+        # Do not bypass the integer-index contract of np.argpartition.
+        try:
+            operator.index(k)
+        except TypeError as exc:
+            raise TypeError("Partition index must be integer") from exc
         empty = np.empty(0, dtype=query_scores.dtype)
         return empty, np.empty(0, dtype=np.int64)
     # np.argpartition is faster than np.argsort, but do not return the values in order
@@ -53,7 +62,10 @@ def _topk_jax(query_scores, k):
 def topk(query_scores, k, backend="auto", sorted=True):
     """
     This function is used to retrieve the top-k results for a single query. It will only work
-    on a 1-dimensional array of scores.
+    on a 1-dimensional array of scores. The NumPy backend accepts array-like
+    inputs and returns aligned empty arrays for an empty input and valid integer
+    k. Negative k raises ValueError; non-integer k raises TypeError. JAX selection
+    behavior is unchanged.
     """
     if backend == "auto":
         # if jax.lax is available, use it to speed up selection, otherwise use numpy

@@ -363,6 +363,24 @@ retriever = bm25s.BM25.load("bm25s_very_big_index", mmap=True)
 For an example of how to use retrieve using the `mmap=True` mode, check out [`examples/retrieve_nq.py`](examples/retrieve_nq.py).
 
 
+## Empty corpora and persisted indexes
+
+`BM25.index` accepts empty or token-less corpora. When `create_empty_token=True`,
+a fresh contiguous vocabulary reserves a real zero-score column for the empty
+token. This also adds a trailing CSC column to fresh valid non-empty list,
+Tokenized and tuple inputs without the empty token; ordinary scores remain
+unchanged, while the saved `indptr` file may change. Empty-token queries on these
+indexes return zero scores. Pre-seeded and raw token-ID inputs retain their
+existing behavior. Only contiguous zero-based explicit vocabularies reserve the
+new column during the build; gapped vocabularies retain their historical build
+behavior. Existing saved indexes are not migrated; an out-of-bounds legacy
+vocabulary ID raises an error rather than being read by native Numba code.
+Positive `k` still cannot exceed a zero-document corpus size.
+
+The NumPy `selection.topk` accepts array-like scores and returns aligned empty
+arrays for empty input and valid non-negative integer `k`. The JAX/auto selection
+policy remains unchanged.
+
 ## Tokenization
 
 In addition to using the simple function `bm25s.tokenize`, you can also use the `Tokenizer` class to customize the tokenization process. This is useful when you want to use a different tokenizer, or when you want to use a different tokenization process for queries and documents:
