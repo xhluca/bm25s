@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 import bm25s
-from bm25s.selection import topk
+from bm25s.selection import topk, _topk_numpy
 from bm25s.tokenization import Tokenized
 
 
@@ -142,9 +142,13 @@ class TestEmptyCorpusFollowup(unittest.TestCase):
                     original_indptr = model.scores["indptr"].copy()
                     original_vocab = dict(model.vocab_dict)
                     assert len(original_indptr) == 2
+                    if method in ("bm25l", "bm25+"):
+                        assert len(model.nonoccurrence_array) == 1
                     model.index(value, show_progress=False)
                     assert model.vocab_dict == original_vocab
                     np.testing.assert_array_equal(model.scores["indptr"], original_indptr)
+                    if method in ("bm25l", "bm25+"):
+                        assert len(model.nonoccurrence_array) == 1
                     before = model.retrieve([["missing"], [""]], k=2, show_progress=False)
                     np.testing.assert_array_equal(before.scores, np.zeros((2, 2)))
                     model.save(tmp_path, corpus=["", "", ""], show_progress=False)
@@ -152,6 +156,8 @@ class TestEmptyCorpusFollowup(unittest.TestCase):
                         loaded = bm25s.BM25.load(tmp_path, mmap=mmap, load_corpus=True, verbosity=0, show_progress=False)
                         assert loaded.backend == backend
                         np.testing.assert_array_equal(loaded.scores["indptr"], original_indptr)
+                        if method in ("bm25l", "bm25+"):
+                            assert len(loaded.nonoccurrence_array) == 1
                         result = loaded.retrieve([["missing"], [""]], k=2, show_progress=False)
                         np.testing.assert_array_equal(result.scores, before.scores)
                         assert result.documents.shape == (2, 2)
@@ -215,3 +221,75 @@ class TestEmptyCorpusFollowup(unittest.TestCase):
                         np.testing.assert_array_equal(loaded.get_scores([""]), np.zeros(3))
                         result = loaded.retrieve([["hello"]], k=1, show_progress=False)
                         assert result.documents[0, 0]["text"] == texts[0]
+
+    def test_nested_index_keeps_complete_generation(self):
+        class Nested(bm25s.BM25):
+            phase = None
+            def build_index_from_ids(self, unique_token_ids, corpus_token_ids, show_progress=True, leave_progress=False):
+                if self.phase is None:
+                    return super().build_index_from_ids(unique_token_ids, corpus_token_ids, show_progress, leave_progress)
+                phase = self.phase
+                self.phase = None
+                if phase == "after":
+                    super().build_index_from_ids(unique_token_ids, corpus_token_ids, show_progress, leave_progress)
+                self.index([["inner", "tokens"]], show_progress=False)
+                # An outer build may overwrite the auxiliary data even after
+                # installation of the nested generation.
+                if phase == "before":
+                    super().build_index_from_ids(unique_token_ids, corpus_token_ids, show_progress, leave_progress)
+                raise RuntimeError("outer failure")
+        for phase, method, form in product(("before", "after", "without_super"), ("bm25l", "bm25+"), ("tokens", "tuple", "object")):
+            with self.subTest(phase=phase, method=method, form=form):
+                model = Nested(method=method, auto_compile=False)
+                model.index([["other"], ["other", "old", "old"]], show_progress=False)
+                model.phase = phase
+                docs = [["outer"], ["outer"], ["outer"]] if form == "tokens" else input_form(form, [[0], [0], [0]], {"outer": 0})
+                with self.assertRaisesRegex(RuntimeError, "outer failure"):
+                    model.index(docs, show_progress=False)
+                expected = bm25s.BM25(method=method, auto_compile=False)
+                expected.index([["inner", "tokens"]], show_progress=False)
+                assert model.vocab_dict == expected.vocab_dict
+                np.testing.assert_array_equal(model.nonoccurrence_array, expected.nonoccurrence_array)
+                for query in (["inner"], ["tokens"], [""]):
+                    np.testing.assert_array_equal(model.get_scores(query), expected.get_scores(query))
+
+    @unittest.skipUnless(bm25s.NUMBA_AVAILABLE, "Numba not installed")
+    def test_large_ids_are_checked_before_native_cast(self):
+        for invalid in (2**32, 2**32 + 1, 2**63 - 1, 2**64 + 1):
+            with self.subTest(invalid=invalid):
+                model = bm25s.BM25(backend="numba", auto_compile=False)
+                model.index(([[0]], {"a": 0, "huge": invalid}), create_empty_token=False, show_progress=False)
+                with self.assertRaisesRegex(ValueError, "outside the score matrix"):
+                    model.retrieve([["huge"]], k=1, show_progress=False)
+                assert model.retrieve([["a"]], k=1, show_progress=False).scores[0, 0] > 0
+
+    def test_empty_topk_preserves_application_error(self):
+        class Invalid:
+            def __neg__(self):
+                return self
+            def __index__(self):
+                raise TypeError("custom protocol error")
+        with self.assertRaisesRegex(TypeError, "custom protocol error"):
+            _topk_numpy(np.empty(0), Invalid(), True)
+        with self.assertRaisesRegex(TypeError, "bad operand type for unary"):
+            _topk_numpy(np.empty(0), None, True)
+
+    def test_failed_outer_build_preserves_nested_shared_vocab(self):
+        class Nested(bm25s.BM25):
+            shared_vocab = None
+            def build_index_from_ids(self, unique_token_ids, corpus_token_ids, show_progress=True, leave_progress=False):
+                if self.shared_vocab is None:
+                    return super().build_index_from_ids(unique_token_ids, corpus_token_ids, show_progress, leave_progress)
+                vocab = self.shared_vocab
+                self.shared_vocab = None
+                self.index(([[0]], vocab), show_progress=False)
+                raise RuntimeError("outer failure")
+        vocab = {"inner": 0}
+        model = Nested(method="bm25+", auto_compile=False)
+        model.shared_vocab = vocab
+        with self.assertRaisesRegex(RuntimeError, "outer failure"):
+            model.index(([[0]], vocab), show_progress=False)
+        assert model.vocab_dict is vocab
+        assert vocab == {"inner": 0, "": 1}
+        assert model.unique_token_ids_set == {0, 1}
+        np.testing.assert_array_equal(model.get_scores([""]), [0])

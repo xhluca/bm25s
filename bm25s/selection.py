@@ -21,10 +21,13 @@ def _topk_numpy(query_scores, k, sorted):
         query_scores = np.asarray(query_scores)
     if query_scores.size == 0:
         # Do not bypass the integer-index contract of np.argpartition.
+        partition_index = -k
         try:
-            operator.index(k)
+            operator.index(partition_index)
         except TypeError as exc:
-            raise TypeError("Partition index must be integer") from exc
+            if type(k).__module__ == "builtins":
+                raise TypeError("Partition index must be integer") from exc
+            raise
         empty = np.empty(0, dtype=query_scores.dtype)
         return empty, np.empty(0, dtype=np.int64)
     # np.argpartition is faster than np.argsort, but do not return the values in order
@@ -65,7 +68,8 @@ def topk(query_scores, k, backend="auto", sorted=True):
     on a 1-dimensional array of scores. The NumPy backend accepts array-like
     inputs and returns aligned empty arrays for an empty input and valid integer
     k. Negative k raises ValueError; non-integer k raises TypeError. JAX selection
-    behavior is unchanged.
+    behavior is unchanged. Application errors raised from array conversion
+    or integer protocols propagate.
     """
     if backend == "auto":
         # if jax.lax is available, use it to speed up selection, otherwise use numpy

@@ -542,6 +542,8 @@ class BM25:
         queries then return zero scores. Existing saved indexes are not migrated.
         Only contiguous zero-based explicit vocabularies reserve a new column
         during the build; gapped vocabularies retain their historical build behavior.
+        A failed outer build retains the auxiliary scores of the most recent
+        successfully installed nested index, if any.
         """
         inferred_corpus_obj = self._infer_corpus_object(corpus)
 
@@ -549,8 +551,14 @@ class BM25:
         # installed. Restore the old auxiliary state if either build path fails.
         _sentinel = object()
         previous_nonoccurrence = getattr(self, "nonoccurrence_array", _sentinel)
+        previous_generation = getattr(self, "_index_generation", 0)
 
         def restore_nonoccurrence():
+            # A reentrant index() can install a newer complete index before the
+            # outer build fails. Restore its auxiliary scores, not the old ones.
+            if getattr(self, "_index_generation", 0) != previous_generation:
+                self.nonoccurrence_array = self._installed_nonoccurrence
+                return
             if previous_nonoccurrence is _sentinel:
                 self.__dict__.pop("nonoccurrence_array", None)
             else:
@@ -632,7 +640,10 @@ class BM25:
                     show_progress=show_progress,
                 )
             except BaseException:
-                if added_empty_token:
+                if added_empty_token and not (
+                    getattr(self, "_index_generation", 0) != previous_generation
+                    and getattr(self, "vocab_dict", None) is vocab_dict
+                ):
                     vocab_dict.pop("", None)
                 restore_nonoccurrence()
                 raise
@@ -649,6 +660,10 @@ class BM25:
 
         # we create unique token IDs from the vocab_dict for faster lookup
         self.unique_token_ids_set = set(self.vocab_dict.values())
+        # Keep a reference to the last complete index generation for nested
+        # builds; the same array can be overwritten while a build is in flight.
+        self._installed_nonoccurrence = self.nonoccurrence_array
+        self._index_generation = getattr(self, "_index_generation", 0) + 1
 
     def get_tokens_ids(self, query_tokens: List[str]) -> List[int]:
         """

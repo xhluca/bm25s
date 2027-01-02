@@ -374,7 +374,8 @@ indexes return zero scores. Pre-seeded and raw token-ID inputs retain their
 existing behavior. Only contiguous zero-based explicit vocabularies reserve the
 new column during the build; gapped vocabularies retain their historical build
 behavior. Existing saved indexes are not migrated; an out-of-bounds legacy
-vocabulary ID raises an error rather than being read by native Numba code.
+vocabulary ID is checked before integer casting and raises an error rather than
+wrapping to another token or being read by native Numba code.
 Positive `k` still cannot exceed a zero-document corpus size.
 
 The NumPy `selection.topk` accepts array-like scores and returns aligned empty

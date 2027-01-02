@@ -110,18 +110,21 @@ def _retrieve_numba_functional(
     # convert query_tokens_ids from list of list to a flat 1-d np.ndarray with
     # pointers to the start of each query to be used to find the boundaries of each query
     query_pointers = np.cumsum([0] + [len(q) for q in query_tokens_ids], dtype=int_dtype)
-    query_tokens_ids_flat = np.concatenate(query_tokens_ids).astype(int_dtype)
+    query_tokens_ids_flat = np.concatenate(query_tokens_ids)
 
     # Legacy malformed indexes may contain vocabulary IDs without a CSC column.
     # Reject them before entering unchecked native memory accesses (and before
     # changing Numba's thread configuration).
-    limit = len(scores["indptr"]) - 1
+    # Before casting, reject IDs that could wrap to a different valid column.
+    limit = min(len(scores["indptr"]) - 1, np.iinfo(int_dtype).max + 1)
     if nonoccurrence_array is not None:
         limit = min(limit, len(nonoccurrence_array))
     if query_tokens_ids_flat.size and (
         query_tokens_ids_flat.min() < 0 or query_tokens_ids_flat.max() >= limit
     ):
         raise ValueError("Query token ID is outside the score matrix.")
+
+    query_tokens_ids_flat = query_tokens_ids_flat.astype(int_dtype)
 
     og_n_threads: int | None = None
     # Use serial execution when n_threads is one, so we don't need to call into numba.
