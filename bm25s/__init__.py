@@ -354,7 +354,10 @@ class BM25:
                 f"Invalid csc_backend value: {self.csc_backend}. Choose from 'scipy', 'numpy'."
             )
 
-        avg_doc_len = np.array([len(doc_ids) for doc_ids in corpus_token_ids]).mean()
+        # An empty corpus (no documents) has no mean document length; default to 0
+        # instead of letting numpy emit a RuntimeWarning and produce NaN.
+        _doc_lengths = np.array([len(doc_ids) for doc_ids in corpus_token_ids])
+        avg_doc_len = _doc_lengths.mean() if _doc_lengths.size > 0 else 0.0
         n_docs = len(corpus_token_ids)
         n_vocab = len(unique_token_ids)
 
@@ -443,6 +446,14 @@ class BM25:
         """
         Low-level function to build the BM25 index from tokens, used by the `index` method.
         You can override this function if you want to build the index in a different way.
+
+        The signature ``(corpus_tokens, show_progress, leave_progress)`` is part of the
+        override contract: ``index`` calls it with only these existing keywords and must
+        not pass ``create_empty_token``, so subclasses that keep the old signature keep
+        working. The empty-token policy is handed through the private
+        ``_create_empty_token`` attribute (set/restored by ``index``) instead of a
+        keyword argument; calling this low-level method directly leaves the policy
+        unset, i.e. the historical no-seeding default.
         """
         unique_tokens = get_unique_tokens(
             corpus_tokens,
@@ -450,6 +461,15 @@ class BM25:
             leave_progress=leave_progress,
             desc="BM25S Create Vocab",
         )
+        # Reserve the seeded empty token as a real (zero-score) vocabulary column up
+        # front. Otherwise a token-less corpus yields an empty `unique_tokens`, the
+        # score matrix is built with zero columns, and the later
+        # `vocab_dict[""] = 0` seeding leaves an id (0) with no matching column --
+        # so even an ordinary query trips the "max token ID higher than the number
+        # of tokens" guard. Including it here keeps n_vocab, the idf array and the
+        # BM25L/BM25+ nonoccurrence array all consistently one column wide.
+        if getattr(self, "_create_empty_token", False) and "" not in unique_tokens:
+            unique_tokens = list(unique_tokens) + [""]
         vocab_dict = {token: i for i, token in enumerate(unique_tokens)}
         unique_token_ids = [vocab_dict[token] for token in unique_tokens]
 
@@ -513,14 +533,60 @@ class BM25:
 
         leave_progress : bool
             If True, the progress bars will remain after the function completes.
+
+        Notes
+        -----
+        With ``create_empty_token=True``, fresh vocabularies gain a real trailing
+        zero-score column for the empty token. Ordinary query scores are unchanged,
+        but the CSC indptr (including its saved file) may gain one entry. Empty-token
+        queries then return zero scores. Existing saved indexes are not migrated.
+        Only contiguous zero-based explicit vocabularies reserve a new column
+        during the build; gapped vocabularies retain their historical build behavior.
+        A failed outer build retains the auxiliary scores of the most recent
+        successfully installed nested index, if any.
         """
         inferred_corpus_obj = self._infer_corpus_object(corpus)
 
+        # Index builds update the non-occurrence scores before the new index is
+        # installed. Restore the old auxiliary state if either build path fails.
+        _sentinel = object()
+        previous_nonoccurrence = getattr(self, "nonoccurrence_array", _sentinel)
+        previous_generation = getattr(self, "_index_generation", 0)
+
+        def restore_nonoccurrence():
+            # A reentrant index() can install a newer complete index before the
+            # outer build fails. Restore its auxiliary scores, not the old ones.
+            if getattr(self, "_index_generation", 0) != previous_generation:
+                self.nonoccurrence_array = self._installed_nonoccurrence
+                return
+            if previous_nonoccurrence is _sentinel:
+                self.__dict__.pop("nonoccurrence_array", None)
+            else:
+                self.nonoccurrence_array = previous_nonoccurrence
+
         if inferred_corpus_obj == "tokens":
             logger.debug(msg="Building index from tokens")
-            scores, vocab_dict = self.build_index_from_tokens(
-                corpus, leave_progress=leave_progress, show_progress=show_progress
-            )
+            # Hand the empty-token policy to the overridable method through a private
+            # attribute instead of a keyword: build_index_from_tokens keeps its old
+            # (corpus_tokens, show_progress, leave_progress) signature so existing
+            # subclasses overriding it are not broken by an unexpected kwarg. Save and
+            # restore the prior value (rather than resetting to False) so a nested or
+            # reentrant index() call cannot overwrite an outer caller's policy, and
+            # clear the attribute when it was unset before this call.
+            prev_policy = getattr(self, "_create_empty_token", _sentinel)
+            self._create_empty_token = create_empty_token
+            try:
+                scores, vocab_dict = self.build_index_from_tokens(
+                    corpus, leave_progress=leave_progress, show_progress=show_progress,
+                )
+            except BaseException:
+                restore_nonoccurrence()
+                raise
+            finally:
+                if prev_policy is _sentinel:
+                    self.__dict__.pop("_create_empty_token", None)
+                else:
+                    self._create_empty_token = prev_policy
         else:
             if inferred_corpus_obj == "tuple":
                 logger.debug(msg="Building index from IDs")
@@ -551,23 +617,53 @@ class BM25:
                     "Internal error: Found an invalid corpus object, indicating `_inferred_corpus_object` is not working correctly."
                 )
 
-            unique_token_ids = list(vocab_dict.values())
-            scores = self.build_index_from_ids(
-                unique_token_ids=unique_token_ids,
-                corpus_token_ids=corpus_token_ids,
-                leave_progress=leave_progress,
-                show_progress=show_progress,
-            )
+            # Reserve a new column only for a contiguous explicit vocabulary.
+            # For gapped IDs keep the historical build path, rather than expanding
+            # the matrix and accidentally masking an invalid referenced ID.
+            added_empty_token = False
+            if (
+                create_empty_token
+                and inferred_corpus_obj in ("tuple", "object")
+                and "" not in vocab_dict
+            ):
+                ids = set(vocab_dict.values())
+                empty_token_id = max(ids, default=-1) + 1
+                if not ids or (min(ids) == 0 and empty_token_id == len(ids)):
+                    vocab_dict[""] = empty_token_id
+                    added_empty_token = True
+
+            try:
+                scores = self.build_index_from_ids(
+                    unique_token_ids=list(vocab_dict.values()),
+                    corpus_token_ids=corpus_token_ids,
+                    leave_progress=leave_progress,
+                    show_progress=show_progress,
+                )
+            except BaseException:
+                if added_empty_token and not (
+                    getattr(self, "_index_generation", 0) != previous_generation
+                    and getattr(self, "vocab_dict", None) is vocab_dict
+                ):
+                    vocab_dict.pop("", None)
+                restore_nonoccurrence()
+                raise
 
         if create_empty_token:
             if inferred_corpus_obj != "token_ids" and "" not in vocab_dict:
-                vocab_dict[""] = max(vocab_dict.values()) + 1
+                # An empty corpus (no documents, or only token-less documents)
+                # yields an empty vocabulary, where max() raises
+                # "max() iterable argument is empty". Seed the empty token at id 0.
+                vocab_dict[""] = (max(vocab_dict.values()) + 1) if vocab_dict else 0
 
         self.scores = scores
         self.vocab_dict = vocab_dict
 
         # we create unique token IDs from the vocab_dict for faster lookup
         self.unique_token_ids_set = set(self.vocab_dict.values())
+        # Keep a reference to the last complete index generation for nested
+        # builds; the same array can be overwritten while a build is in flight.
+        self._installed_nonoccurrence = self.nonoccurrence_array
+        self._index_generation = getattr(self, "_index_generation", 0) + 1
 
     def get_tokens_ids(self, query_tokens: List[str]) -> List[int]:
         """
