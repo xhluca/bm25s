@@ -622,8 +622,16 @@ class BM25:
     def get_scores(
         self, query_tokens_single: List[str], weight_mask=None
     ) -> np.ndarray:
+        """Score indexed documents for a list of query tokens or token IDs.
+
+        An empty token list returns one zero per indexed document. This also
+        applies when tokenization removes every word from a query.
+        """
         if not isinstance(query_tokens_single, list):
             raise ValueError("The query_tokens must be a list of tokens.")
+
+        if len(query_tokens_single) == 0:
+            return self.get_scores_from_ids([], weight_mask=weight_mask)
 
         if isinstance(query_tokens_single[0], str):
             query_tokens_ids = self.get_tokens_ids(query_tokens_single)

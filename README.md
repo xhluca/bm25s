@@ -159,6 +159,10 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
+For direct scoring, `get_scores([])` and `get_scores_from_ids([])` return a
+zero score for each indexed document. This includes queries that tokenize to
+an empty list after stopword removal.
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass
