@@ -28,6 +28,15 @@ def _numba_unsorted_top_k_legacy(array: np.ndarray, k: int):
     return top_k_values, top_k_indices
 
 
+@njit(inline="always")
+def _worse(value, index, other_value, other_index):
+    return (
+        value < other_value
+        or (value == other_value and index > other_index)
+        or (np.isnan(value) and (not np.isnan(other_value) or index > other_index))
+    )
+
+
 @njit(nogil=True)
 def sift_down(values, indices, startpos, pos):
     new_value = values[pos]
@@ -35,7 +44,7 @@ def sift_down(values, indices, startpos, pos):
     while pos > startpos:
         parentpos = (pos - 1) >> 1
         parent_value = values[parentpos]
-        if new_value < parent_value:
+        if _worse(new_value, new_index, parent_value, indices[parentpos]):
             values[pos] = parent_value
             indices[pos] = indices[parentpos]
             pos = parentpos
@@ -53,7 +62,9 @@ def sift_up(values, indices, pos, length):
     childpos = 2 * pos + 1
     while childpos < length:
         rightpos = childpos + 1
-        if rightpos < length and values[rightpos] < values[childpos]:
+        if rightpos < length and _worse(
+            values[rightpos], indices[rightpos], values[childpos], indices[childpos]
+        ):
             childpos = rightpos
         values[pos] = values[childpos]
         indices[pos] = indices[childpos]
@@ -88,46 +99,72 @@ def _numba_sorted_top_k(array: np.ndarray, k: int, sorted=True):
     n = len(array)
     if k > n:
         k = n
+    if k == 0:
+        return np.empty(0, dtype=array.dtype), np.empty(0, dtype=np.int32)
 
+    if k == n:
+        if not sorted:
+            return array.copy(), np.arange(n, dtype=np.int32)
+        ascending = np.argsort(array[::-1], kind="mergesort")
+        # NaNs sort at the end of ascending order. Reverse the finite portion
+        # and the NaN portion separately so both keep ascending index ties.
+        finite = n
+        while finite and np.isnan(array[n - 1 - ascending[finite - 1]]):
+            finite -= 1
+        order = np.empty(n, dtype=np.int32)
+        for i in range(finite):
+            order[i] = n - 1 - ascending[finite - 1 - i]
+        for i in range(finite, n):
+            order[i] = n - 1 - ascending[n - 1 - (i - finite)]
+        return array[order], order
+
+    return _numba_partial_top_k(array, k, sorted)
+
+
+@njit(nogil=True)
+def _numba_partial_top_k(array: np.ndarray, k: int, sorted: bool):
+    n = len(array)
     values = np.zeros(k, dtype=array.dtype)  # aka scores
     indices = np.zeros(k, dtype=np.int32)
-    length = 0
+    for i in range(k):
+        heap_push(values, indices, array[i], i, i)
 
-    for i, value in enumerate(array):
-        if length < k:
-            heap_push(values, indices, value, i, length)
-            length += 1
-        else:
-            if value > values[0]:
-                values[0] = value
-                indices[0] = i
-                sift_up(values, indices, 0, length)
+    i = k
+    # A NaN at the root is displaced by any numeric candidate. Once the
+    # root is numeric, it stays numeric for the rest of this selection.
+    while i < n and np.isnan(values[0]):
+        value = array[i]
+        if not np.isnan(value):
+            values[0] = value
+            indices[0] = i
+            sift_up(values, indices, 0, k)
+        i += 1
+    root = values[0]
+    for i in range(i, n):
+        value = array[i]
+        if value > root:
+            values[0] = value
+            indices[0] = i
+            sift_up(values, indices, 0, k)
+            root = values[0]
 
     if sorted:
-        # # This is the original code for sorting, we can skip it and return the values and indices
-        # # to let numpy handle the sorting
-        # top_k_values = np.zeros(k, dtype=array.dtype)
-        # top_k_indices = np.zeros(k, dtype=np.int32)
-
-        # for i in range(k - 1, -1, -1):
-        #     top_k_values[i], top_k_indices[i] = heap_pop(values, indices, length)
-        #     length -= 1
-        # values = top_k_values
-        # indices = top_k_indices
-
-        # This is the new code that uses numpy to sort the values and indices instead of
-        # using the heap to sort them.
-        sorted_indices = np.flip(np.argsort(values))
-        indices = indices[sorted_indices]
-        values = values[sorted_indices]
+        ordered_values = np.empty_like(values)
+        ordered_indices = np.empty_like(indices)
+        # The heap root is the worst remaining entry, including for ties.
+        # Fill from the end to rank by score without a second sorting kernel.
+        for pos in range(k - 1, -1, -1):
+            ordered_values[pos], ordered_indices[pos] = heap_pop(values, indices, pos + 1)
+        return ordered_values, ordered_indices
 
     return values, indices
 
 
 def topk(query_scores, k, backend="numba", sorted=True):
-    """
-    This function is used to retrieve the top-k results for a single query. It will only work
-    on a 1-dimensional array of scores.
+    """Return scores and indices for the top k entries of a 1-D score array.
+
+    Descending order is by score with ascending indices for ties and NaNs last.
+    ``sorted=False`` selects the same entries in an unspecified order.
     """
     if backend not in ["numba"]:
         raise ValueError(
@@ -136,16 +173,9 @@ def topk(query_scores, k, backend="numba", sorted=True):
     elif backend == "numba":
         if k < 0:
             raise ValueError(f"k must be a non-negative integer, but got {k}.")
-        uns_scores, uns_indices = _numba_sorted_top_k(query_scores, k)
-        if sorted:
-            sorted_inds = np.flip(np.argsort(uns_scores))
-            query_inds = uns_indices[sorted_inds]
-            query_scores = uns_scores[sorted_inds]
-        else:
-            query_inds = uns_indices
-            query_scores = uns_scores
-
-        return query_scores, query_inds
+        if 0 < k < len(query_scores):
+            return _numba_partial_top_k(query_scores, k, sorted)
+        return _numba_sorted_top_k(query_scores, k, sorted)
 
     else:
         raise ValueError("Invalid backend. Only 'numba' is supported.")

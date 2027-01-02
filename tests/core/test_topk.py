@@ -21,6 +21,44 @@ class TestTopKSingleQuery(unittest.TestCase):
         self.expected_scores = np.sort(self.scores)[-self.k:][::-1]
         self.expected_indices = np.argsort(self.scores)[-self.k:][::-1]
 
+    def test_integer_and_boolean_extrema(self):
+        smallest = np.iinfo(np.int64).min
+        largest = np.iinfo(np.uint64).max
+        examples = [
+            (np.array([smallest, 0, smallest], dtype=np.int64), [1, 0, 2]),
+            (np.array([0, 0, largest], dtype=np.uint64), [2, 0, 1]),
+            (np.array([False, True, False]), [1, 0, 2]),
+        ]
+        for scores, expected in examples:
+            for k in (2, 3):
+                with self.subTest(dtype=scores.dtype, k=k):
+                    values, indices = topk(scores, k, backend="numpy")
+                    np.testing.assert_array_equal(indices, expected[:k])
+                    np.testing.assert_array_equal(values, scores[expected[:k]])
+
+    def test_numpy_requires_one_dimensional_scores(self):
+        for shape in ((), (2, 2), (2, 2, 2)):
+            for ordered in (False, True):
+                with self.subTest(shape=shape, ordered=ordered):
+                    with self.assertRaisesRegex(ValueError, "^query_scores must be one-dimensional$"):
+                        topk(np.zeros(shape), 1, backend="numpy", sorted=ordered)
+
+    def test_rejects_non_integer_k_before_clamping(self):
+        for k in (1.5, np.float64(2), np.inf):
+            with self.subTest(k=k), self.assertRaises(TypeError):
+                topk(np.array([1.0]), k, backend="numpy")
+        _, indices = topk(np.array([1.0]), np.int64(1), backend="numpy")
+        np.testing.assert_array_equal(indices, [0])
+
+    def test_array_like_scores_without_jax(self):
+        from unittest.mock import patch
+
+        with patch("bm25s.selection.JAX_IS_AVAILABLE", False):
+            for scores in ([1.0, 3.0, 2.0], (1.0, 3.0, 2.0)):
+                values, indices = topk(scores, 2)
+                np.testing.assert_array_equal(values, [3.0, 2.0])
+                np.testing.assert_array_equal(indices, [1, 2])
+
     def check_results(self, result_scores, result_indices, sorted=True):
         if sorted:
             np.testing.assert_allclose(result_scores, self.expected_scores)
@@ -53,15 +91,22 @@ class TestTopKSingleQuery(unittest.TestCase):
         result_scores, result_indices = topk(self.scores, self.k, backend="auto", sorted=True)
         self.check_results(result_scores, result_indices, sorted=True)
     
-    def test_jax_installed_but_unavailable(self):
-        global JAX_IS_AVAILABLE
-        original_jax_is_available = JAX_IS_AVAILABLE
-        JAX_IS_AVAILABLE = False  # Temporarily pretend JAX is not available
-        
-        result_scores, result_indices = topk(self.scores, self.k, backend="auto", sorted=True)
-        self.check_results(result_scores, result_indices, sorted=True)
-        
-        JAX_IS_AVAILABLE = original_jax_is_available  # Restore the original value
+    def test_topk_tie_breaking_consistent(self):
+        """Ties are broken by ascending document index, matching jax.lax.top_k."""
+        scores = np.array([5.0, 3.0, 5.0, 4.0, 5.0, 2.0])
+        k = 3
+        expected_indices = np.array([0, 2, 4])
+        expected_scores = np.array([5.0, 5.0, 5.0])
+
+        for backend in ("numpy", "auto"):
+            result_scores, result_indices = topk(scores, k, backend=backend, sorted=True)
+            np.testing.assert_allclose(result_scores, expected_scores)
+            np.testing.assert_array_equal(result_indices, expected_indices)
+
+        if JAX_IS_AVAILABLE:
+            result_scores, result_indices = topk(scores, k, backend="jax", sorted=True)
+            np.testing.assert_allclose(result_scores, expected_scores)
+            np.testing.assert_array_equal(result_indices, expected_indices)
 
 
 if __name__ == '__main__':

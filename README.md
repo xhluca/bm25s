@@ -159,6 +159,10 @@ reloaded_retriever = bm25s.BM25.load("animal_index_bm25", load_corpus=True)
 # set load_corpus=False if you don't need the corpus
 ```
 
+For top-k selection, the NumPy and Numba backends prefer smaller document IDs
+when scores tie and rank NaNs after numeric scores. When requesting unsorted
+results, the selected documents are the same and their order is unspecified.
+
 ### Corpus Format
 
 `bm25s` separates the text you index from the values you get back. Pass

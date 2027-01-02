@@ -1,3 +1,5 @@
+from operator import index
+
 import numpy as np
 
 try:
@@ -12,29 +14,55 @@ else:
 
 
 def _topk_numpy(query_scores, k, sorted):
-    # https://stackoverflow.com/questions/65038206/how-to-get-indices-of-top-k-values-from-a-numpy-array
-    # np.argpartition is faster than np.argsort, but do not return the values in order
-    partitioned_ind = np.argpartition(query_scores, -k)
-    # Since lit's a single query, we can take the last k elements
-    partitioned_ind = partitioned_ind.take(indices=range(-k, 0))
-    # We use the newly selected indices to find the score of the top-k values
-    partitioned_scores = np.take(query_scores, partitioned_ind)
-
-    if sorted:
-        # Since our top-k indices are not correctly ordered, we can sort them with argsort
-        # only if sorted=True (otherwise we keep it in an arbitrary order)
-        sorted_trunc_ind = np.flip(np.argsort(partitioned_scores))
-
-        # We again use np.take_along_axis as we have an array of indices that we use to
-        # decide which values to select
-        ind = partitioned_ind[sorted_trunc_ind]
-        query_scores = partitioned_scores[sorted_trunc_ind]
-
+    query_scores = np.asarray(query_scores)
+    if query_scores.ndim != 1:
+        raise ValueError("query_scores must be one-dimensional")
+    n = len(query_scores)
+    k = min(int(k) if isinstance(k, np.bool_) else index(k), n)
+    if k == 0:
+        return query_scores[:0], np.empty(0, dtype=np.intp)
+    if k == n:
+        indices = np.arange(n)
+        if not sorted:
+            return query_scores.copy(), indices
+        selected = indices
+        scores = query_scores
+        has_nan = np.isnan(scores.min())
     else:
-        ind = partitioned_ind
-        query_scores = partitioned_scores
+        boundary = n - k - 1
+        indexes = np.argpartition(query_scores, boundary)
+        selected = indexes[boundary + 1 :]
+        scores = query_scores[selected]
+        lowest = scores.min()
+        has_nan = np.isnan(lowest)
+        if has_nan:
+            # Partition puts NaNs last. Rank every score when one reaches the
+            # candidate set, so finite scores can displace those NaNs.
+            selected = np.arange(n)
+            scores = query_scores
+        else:
+            threshold = query_scores[indexes[boundary]]
+            if lowest == threshold:
+                higher = selected[scores > threshold]
+                ties = np.flatnonzero(query_scores == threshold)
+                selected = np.concatenate((higher, ties[: k - len(higher)]))
+                scores = query_scores[selected]
 
-    return query_scores, ind
+    if sorted or len(selected) != k:
+        # Sort ascending with descending indices and reverse the result.
+        # Never negate scores: signed minima, unsigned values and booleans
+        # cannot safely be ordered that way.
+        if has_nan:
+            order = np.lexsort((-selected, scores, ~np.isnan(scores)))[::-1][:k]
+        elif k == n:
+            # Full selection already has ascending indices. Stable sorting
+            # from the end preserves the index order after reversing.
+            order = n - 1 - np.argsort(scores[::-1], kind="stable")[::-1]
+        else:
+            order = np.lexsort((-selected, scores))[::-1]
+        selected = selected[order]
+        scores = scores[order]
+    return scores, selected
 
 
 def _topk_jax(query_scores, k):
@@ -46,9 +74,12 @@ def _topk_jax(query_scores, k):
 
 
 def topk(query_scores, k, backend="auto", sorted=True):
-    """
-    This function is used to retrieve the top-k results for a single query. It will only work
-    on a 1-dimensional array of scores.
+    """Return scores and indices for the top k entries of a 1-D score array.
+
+    The NumPy backend accepts array-like inputs and orders scores in
+    descending order, with ascending indices for ties and NaNs last.
+    With NumPy, ``sorted=False`` selects the same entries in an
+    unspecified order. The JAX backend follows ``jax.lax.top_k``.
     """
     if backend == "auto":
         # if jax.lax is available, use it to speed up selection, otherwise use numpy
