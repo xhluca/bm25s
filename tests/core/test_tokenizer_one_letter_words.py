@@ -62,7 +62,8 @@ class TestOneLetterWords(unittest.TestCase):
             [unicodedata.normalize("NFC", decomposed)], token_pattern=ONE_LETTER_PATTERN,
             stopwords=None, return_ids=False, show_progress=False,
         )[0]
-        self.assertNotEqual(raw, ["ở"])
+        self.assertEqual(raw, ["o"])
+        self.assertNotEqual(raw, normalized)
         self.assertEqual(normalized, ["ở"])
 
 
